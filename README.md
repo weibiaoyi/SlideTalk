@@ -2,7 +2,7 @@
 
 > 将 PPT 自动转换为有声视频讲解的桌面客户端
 
-![SlideTalk Banner](https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=modern%20presentation%20video%20editor%20software%20interface%20with%20slides%20and%20audio%20waves%20on%20dark%20theme%20professional%20UI&image_size=landscape_16_9)
+![img.png](resources/img.png)
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-green.svg)](package.json)
