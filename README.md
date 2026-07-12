@@ -9,6 +9,8 @@
 [![Electron](https://img.shields.io/badge/Electron-33-blue.svg)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
 
+🌐 **语言切换**: [English](README.en.md)
+
 ## 🌟 项目简介
 
 SlideTalk 是一款功能强大的桌面应用，能够将 PowerPoint 演示文稿自动转换为有声视频讲解。通过集成 AI 语音合成和视频编辑功能，让您的演示文稿动起来！
