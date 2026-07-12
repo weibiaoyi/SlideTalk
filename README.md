@@ -344,6 +344,10 @@ A: 组件内样式必须使用 CSS 变量（`var(--bg-1)` 等），不能硬编�
 3. 提交代码（遵循 Conventional Commits）
 4. 创建 Pull Request
 
+## 讨论群
+
+![my.jpg](resources/my.jpg)
+
 ## 📄 许可证
 
 MIT License - 详见 [LICENSE](LICENSE)
