@@ -1,0 +1,173 @@
+// ============ 项目相关 ============
+export type ProjectStatus = 'editing' | 'synthesizing' | 'exported' | 'failed'
+
+export interface Slide {
+  id: string
+  index: number
+  thumbColor: string
+  thumbText: string
+  thumbPath?: string  // 真实缩略图路径（file:// 可访问）
+  originalText: string
+  script: string
+  audioUrl?: string
+  audioDuration?: number
+  voiceConfig: VoiceConfig
+  durationConfig: DurationConfig
+  subtitleConfig: SubtitleConfig
+  status: 'empty' | 'pending' | 'done'
+}
+
+export interface Project {
+  id: string
+  name: string
+  sourceFile: string
+  cover: string
+  slideCount: number
+  status: ProjectStatus
+  createdAt: number
+  updatedAt: number
+  lastExportedAt?: number
+  slides: Slide[]
+  voiceConfig: VoiceConfig
+  bgmConfig: BgmConfig
+}
+
+// ============ 语音 ============
+export interface Voice {
+  id: string
+  name: string
+  gender: 'male' | 'female'
+  language: 'zh' | 'en' | 'ja' | 'ko'
+  scene: 'news' | 'emotion' | 'service' | 'lecture' | 'general'
+  type: 'system' | 'online' | 'custom'
+  description: string
+  sampleUrl: string
+  refAudioPath?: string   // TTS 参考音频相对路径（相对于 public/）
+  refText?: string        // TTS 参考文本
+  favorite?: boolean
+}
+
+export interface VoiceConfig {
+  voiceId: string
+  speed: number
+  pitch: number
+  volume: number
+}
+
+// ============ 时长 ============
+export interface DurationConfig {
+  mode: 'auto' | 'manual'
+  manualSeconds?: number
+  leadIn: number
+  leadOut: number
+  transition: 'none' | 'fade' | 'slide-x' | 'slide-y'
+  transitionDuration: 0.3 | 0.5 | 1
+}
+
+// ============ 字幕 ============
+export interface SubtitleConfig {
+  enabled: boolean
+  content: string
+}
+
+export interface GlobalSubtitleStyle {
+  font: string
+  size: number
+  color: string
+  stroke: string
+  position: 'bottom-center' | 'bottom-left'
+}
+
+// ============ BGM ============
+export interface Music {
+  id: string
+  name: string
+  duration: number
+  format: 'mp3' | 'wav' | 'm4a' | 'flac'
+  type: 'mine' | 'builtin'
+  url: string
+  filePath?: string  // 服务端持久化路径（用于 ffmpeg 混音）
+  size?: number
+}
+
+export interface BgmConfig {
+  enabled: boolean
+  musicId: string
+  volume: number
+  fadeIn: number
+  fadeOut: number
+  playMode: 'loop' | 'once' | 'trim'
+  ducking: boolean
+  duckingVolume: number
+}
+
+// ============ 导出 ============
+export interface ExportOptions {
+  format: 'mp4' | 'mov' | 'avi'
+  resolution: '720p' | '1080p' | '2k' | '4k' | 'custom'
+  customWidth?: number
+  customHeight?: number
+  fps: 24 | 30 | 60
+  quality: 'flow' | 'standard' | 'high' | 'lossless'
+  outputPath: string
+  fileName: string
+  burnSubtitle: boolean
+  subtitleStyle?: GlobalSubtitleStyle
+  coverMode: 'first' | 'custom'
+  coverPath?: string
+  audioBitrate: number
+  audioChannel: 'mono' | 'stereo'
+  bgmFilePath?: string
+  bgmVolume?: number
+}
+
+export interface ExportProgress {
+  projectId: string
+  phase: 'voice' | 'frame' | 'mix' | 'output'
+  progress: number
+  message: string
+}
+
+export interface ExportResult {
+  success: boolean
+  filePath?: string
+  fileSize?: number
+  duration?: number
+  error?: string
+}
+
+// ============ LLM ============
+export type LlmMode = 'rewrite' | 'expand' | 'condense'
+
+// ============ 设置 ============
+export type ThemeMode = 'dark' | 'light' | 'system'
+
+export interface AppSettings {
+  theme: ThemeMode
+  autoSave: boolean
+  autoSaveInterval: number
+  launchAtLogin: boolean
+  rememberWindowState: boolean
+  defaultExportPath: string
+  cachePath: string
+  renderThreads: 'auto' | number
+  hardwareAccel: boolean
+  keepTempFiles: boolean
+  // LLM 配置
+  llmApiKey: string
+  llmApiBase: string
+  llmModel: string
+  // TTS 配置（OmniVoice 服务）
+  ttsEndpoint: string
+  ttsRefAudioPath: string
+  ttsRefText: string
+  ttsLanguage: string
+  localServicePort: number
+}
+
+// ============ 业务返回 ============
+export interface TtsResult {
+  audioUrl: string
+  duration: number
+  text: string
+}

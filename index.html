@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' ws: http:" />
+  <meta name="color-scheme" content="light dark" />
+  <title>PPT 视频助手</title>
+  <script>
+    // 主题防闪烁：在首帧渲染前根据偏好设置 data-theme
+    ;(function () {
+      try {
+        var t = localStorage.getItem('theme') || 'system'
+        var resolved = t
+        if (t === 'system') {
+          resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.dataset.theme = resolved
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark'
+      }
+    })()
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

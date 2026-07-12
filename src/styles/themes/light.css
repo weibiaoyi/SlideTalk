@@ -1,0 +1,20 @@
+:root[data-theme='light'] {
+  --bg-1: #f5f6f8;
+  --bg-2: #ffffff;
+  --bg-3: #ffffff;
+  --bg-4: #eef0f4;
+  --border: #e4e7ec;
+  --border-2: #d1d5db;
+  --text-1: #1a1a1f;
+  --text-2: #5e5e68;
+  --text-3: #9ca3af;
+  --primary: #00b4be;
+  --primary-2: #00c2cc;
+  --primary-bg: rgba(0, 180, 190, 0.12);
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --mask: rgba(0, 0, 0, 0.4);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
+}
