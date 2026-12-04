@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Plus, Play, Pencil, Trash2, FolderOpen, ChevronDown, ChevronUp, Music as MusicIcon } from 'lucide-vue-next'
+import { Plus, Play, Pause, Pencil, Trash2, FolderOpen, ChevronDown, ChevronUp, Music as MusicIcon } from 'lucide-vue-next'
 import BaseButton from '@/components/common/BaseButton.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
@@ -186,8 +186,9 @@ function updateBgm<K extends keyof typeof musicStore.bgmConfig>(key: K, value: (
             size="sm"
             @click="onPlay(m)"
           >
-            <Play :size="13" />
-            {{ currentPlayId === m.id ? '播放中' : '播放' }}
+            <Play v-if="currentPlayId !== m.id" :size="13" />
+            <Pause v-else :size="13" />
+            {{ currentPlayId === m.id ? '停止' : '播放' }}
           </BaseButton>
           <BaseButton variant="ghost" size="sm" @click="onRename(m)">
             <Pencil :size="13" />
@@ -296,7 +297,7 @@ function updateBgm<K extends keyof typeof musicStore.bgmConfig>(key: K, value: (
 
     <div v-if="currentPlayMusic" class="preview-bar">
       <span class="preview-label">试听：{{ currentPlayMusic.name }}</span>
-      <AudioPlayer :src="currentPlayMusic.url" />
+      <AudioPlayer :src="currentPlayMusic.url" auto-play />
       <BaseButton variant="ghost" size="sm" @click="currentPlayId = ''">关闭</BaseButton>
     </div>
 

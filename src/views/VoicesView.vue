@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Search, Heart, Play, Check, Star, Plus, Edit3, Trash2, Upload, FolderOpen } from 'lucide-vue-next'
+import { Search, Heart, Play, Pause, Check, Star, Plus, Edit3, Trash2, Upload, FolderOpen } from 'lucide-vue-next'
 import BaseButton from '@/components/common/BaseButton.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
@@ -15,6 +15,13 @@ const toast = useToast()
 
 const previewSrc = ref('')
 const previewVoiceName = ref('')
+const previewVoiceId = ref('')
+
+function stopPreview() {
+  previewSrc.value = ''
+  previewVoiceName.value = ''
+  previewVoiceId.value = ''
+}
 
 // 编辑/添加模态框
 const showModal = ref(false)
@@ -102,6 +109,11 @@ function onSceneChange(v: string | number) {
 }
 
 async function preview(voice: Voice) {
+  // 正在试听该音色时再次点击 → 停止
+  if (previewVoiceId.value === voice.id) {
+    stopPreview()
+    return
+  }
   let src = voice.sampleUrl || ''
   // 如果是本地文件绝对路径，转成 data URL（绕过 webSecurity）
   if (src && !src.startsWith('data:') && !src.startsWith('http') && !src.startsWith('./') && !src.startsWith('blob:')) {
@@ -113,6 +125,7 @@ async function preview(voice: Voice) {
       return
     }
   }
+  previewVoiceId.value = voice.id
   previewSrc.value = src
   previewVoiceName.value = voice.name
 }
@@ -338,9 +351,14 @@ onMounted(() => {
           <span class="ref-content">{{ voice.refText }}</span>
         </div>
         <div class="card-actions">
-          <BaseButton variant="ghost" size="sm" @click="preview(voice)">
-            <Play :size="13" />
-            试听
+          <BaseButton
+            :variant="previewVoiceId === voice.id ? 'primary' : 'ghost'"
+            size="sm"
+            @click="preview(voice)"
+          >
+            <Play v-if="previewVoiceId !== voice.id" :size="13" />
+            <Pause v-else :size="13" />
+            {{ previewVoiceId === voice.id ? '停止' : '试听' }}
           </BaseButton>
           <BaseButton
             :variant="voiceStore.defaultVoiceId === voice.id ? 'primary' : 'default'"
@@ -372,8 +390,8 @@ onMounted(() => {
 
     <div v-if="previewSrc" class="preview-bar">
       <span class="preview-label">试听：{{ previewVoiceName }}</span>
-      <AudioPlayer :src="previewSrc" />
-      <BaseButton variant="ghost" size="sm" @click="previewSrc = ''">关闭</BaseButton>
+      <AudioPlayer :src="previewSrc" auto-play />
+      <BaseButton variant="ghost" size="sm" @click="stopPreview">关闭</BaseButton>
     </div>
 
     <!-- 添加/编辑模态框 -->

@@ -1,37 +1,67 @@
+# ===== 构建产物 / Build output =====
 node_modules/
 dist/
 dist-electron/
 release/
 out/
-logs/
+coverage/
+*.tsbuildinfo
+vite.config.*.timestamp*
 
+# ===== 日志 / Logs =====
+logs/
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ===== 临时/备份文件 / Temp & backup =====
 *.tmp
 *.bak
-
-.vscode/
-.idea/
 *.swp
 *.swo
 
-.DS_Store
-Thumbs.db
-
-debug.log
-python-backend.log
-
+# ===== 环境变量与密钥 / Env & secrets =====
 .env
 .env.local
 .env.*.local
+*.pem
+*.key
 
+# ===== 编辑器 / IDE =====
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ===== 操作系统 / OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# ===== npm / Node =====
 .npmrc
+.eslintcache
 
+# ===== Python 后端 / Python backend =====
 ppt-video-backend/.venv/
+ppt-video-backend/venv/
+ppt-video-backend/env/
 ppt-video-backend/__pycache__/
-ppt-video-backend/*.pyc
-ppt-video-backend/*.pyo
-ppt-video-backend/*.pyd
+ppt-video-backend/*.py[cod]
+ppt-video-backend/*.egg-info/
+ppt-video-backend/.pytest_cache/
+ppt-video-backend/.mypy_cache/
+ppt-video-backend/.ruff_cache/
+ppt-video-backend/.coverage
+ppt-video-backend/htmlcov/
 ppt-video-backend/dist/
 ppt-video-backend/build/
 
+# ===== 临时资源 / Temp resources =====
 resources/temp/

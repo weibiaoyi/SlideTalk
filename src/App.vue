@@ -4,10 +4,13 @@ import { useRoute } from 'vue-router'
 import AppTitlebar from '@/components/layout/AppTitlebar.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import ToastContainer from '@/components/common/ToastContainer.vue'
+import ActivationModal from '@/components/license/ActivationModal.vue'
 import { useSettingsStore } from '@/stores/settings'
+import { useLicenseStore } from '@/stores/license'
 
 const route = useRoute()
 const settings = useSettingsStore()
+const license = useLicenseStore()
 const showSidebar = computed(() => route.meta.showSidebar !== false)
 
 onMounted(async () => {
@@ -25,6 +28,15 @@ onMounted(async () => {
   await settings.load()
   settings.applyTheme(settings.theme)
   settings.setupSystemThemeListener()
+
+  // 授权状态：启动即加载 + 监听主进程心跳状态变化
+  await license.refresh()
+  license.watchChanges()
+  // 首次运行未激活时自动弹一次激活窗（只提示一次，不打扰试用）
+  if (!license.status.activated && !localStorage.getItem('licensePromptShown')) {
+    localStorage.setItem('licensePromptShown', '1')
+    license.openModal()
+  }
 })
 </script>
 
@@ -41,6 +53,7 @@ onMounted(async () => {
         </RouterView>
       </main>
     </div>
+    <ActivationModal />
     <ToastContainer />
   </div>
 </template>

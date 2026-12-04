@@ -28,6 +28,12 @@ const router = createRouter({
       meta: { showSidebar: true }
     },
     {
+      path: '/works',
+      name: 'works',
+      component: () => import('@/views/WorksView.vue'),
+      meta: { showSidebar: true }
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import {
   Monitor, Folder, Cpu, Info, Settings as SettingsIcon,
-  Moon, Sun, Laptop, FolderOpen, ExternalLink, RotateCcw, Key, Network
+  Moon, Sun, Laptop, FolderOpen, ExternalLink, RotateCcw, Key, Network, RefreshCw
 } from 'lucide-vue-next'
 import BaseButton from '@/components/common/BaseButton.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
@@ -195,8 +195,90 @@ async function onRestartBackend() {
   }
 }
 
+// ============ 自动更新 ============
+interface UpdateInfo {
+  mode: 'dev' | 'portable' | 'installed'
+  currentVersion: string
+  downloadedVersion: string | null
+  feedUrl: string
+  downloadPageUrl: string
+}
+const updateInfo = ref<UpdateInfo | null>(null)
+const updateChecking = ref(false)
+const updateProgress = ref<null | { percent: number; transferred: number; total: number; bytesPerSecond: number }>(null)
+const updateDownloadedVersion = ref<string | null>(null)
+let unsubUpdate: (() => void) | null = null
+
+const modeLabel = computed(() => {
+  switch (updateInfo.value?.mode) {
+    case 'dev': return '开发模式（更新已停用）'
+    case 'portable': return '便携版 · 手动更新'
+    default: return '自动更新'
+  }
+})
+
+function formatBytes(n?: number): string {
+  if (!n || n <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let i = 0
+  let v = n
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+  return `${v.toFixed(1)} ${units[i]}`
+}
+
+async function refreshUpdateInfo() {
+  try {
+    updateInfo.value = await window.api.updater.info()
+    if (updateInfo.value?.downloadedVersion) updateDownloadedVersion.value = updateInfo.value.downloadedVersion
+  } catch { /* ignore */ }
+}
+
+async function onCheckUpdate() {
+  if (updateChecking.value) return
+  updateChecking.value = true
+  updateProgress.value = null
+  try {
+    const r = await window.api.updater.check() as { available: boolean; version?: string; error?: string }
+    if (r.error) {
+      toast.error('检查更新失败: ' + r.error)
+    } else if (r.available) {
+      if (updateInfo.value?.mode === 'portable') {
+        toast.info(`发现新版本 v${r.version}，便携版需手动下载覆盖`)
+        await window.api.system.openExternal(updateInfo.value.downloadPageUrl)
+      } else {
+        toast.info(`发现新版本 v${r.version}，已开始后台下载`)
+      }
+    } else {
+      toast.success('当前已是最新版本')
+    }
+  } catch (e) {
+    toast.error('检查更新失败: ' + (e as Error).message)
+  } finally {
+    updateChecking.value = false
+  }
+}
+
+async function onInstallUpdate() {
+  await window.api.updater.install()
+}
+
 onMounted(() => {
   refreshBackendStatus()
+  refreshUpdateInfo()
+  unsubUpdate = window.api.updater.onEvent((e) => {
+    if (e.type === 'progress') {
+      updateProgress.value = { percent: e.percent || 0, transferred: e.transferred || 0, total: e.total || 0, bytesPerSecond: e.bytesPerSecond || 0 }
+    } else if (e.type === 'downloaded') {
+      updateDownloadedVersion.value = e.version || null
+      updateProgress.value = null
+    } else if (e.type === 'error') {
+      toast.error('更新出错: ' + (e.message || '未知错误'))
+    }
+  })
+})
+
+onUnmounted(() => {
+  unsubUpdate?.()
 })
 </script>
 
@@ -375,8 +457,39 @@ onMounted(() => {
           </div>
           <div class="about-info">
             <h4>PPT 视频助手</h4>
-            <p class="version">v1.0.0</p>
+            <p class="version">v{{ updateInfo?.currentVersion || '1.0.0' }}</p>
             <p class="desc">将 PPT 自动转换为视频讲解，支持文案编辑、AI 改写、语音合成、字幕、背景音乐</p>
+          </div>
+        </div>
+
+        <!-- 自动更新 -->
+        <div class="form-block">
+          <label class="block-label">
+            <RefreshCw :size="13" />
+            软件更新
+          </label>
+          <div class="update-card">
+            <div class="update-row">
+              <span class="update-mode">{{ modeLabel }}</span>
+              <BaseButton variant="default" size="md" :disabled="updateChecking" @click="onCheckUpdate">
+                <RefreshCw :size="14" :class="{ spinning: updateChecking }" />
+                {{ updateChecking ? '检查中...' : '检查更新' }}
+              </BaseButton>
+            </div>
+            <div v-if="updateProgress" class="update-progress">
+              <div class="progress-bar">
+                <div class="progress-fill" :style="{ width: (updateProgress.percent || 0) + '%' }"></div>
+              </div>
+              <p class="block-hint">
+                {{ (updateProgress.percent || 0).toFixed(1) }}% · {{ formatBytes(updateProgress.transferred) }}/{{ formatBytes(updateProgress.total) }}
+                · {{ formatBytes(updateProgress.bytesPerSecond) }}/s
+              </p>
+            </div>
+            <div v-if="updateDownloadedVersion" class="update-ready">
+              <span>新版本 v{{ updateDownloadedVersion }} 已就绪</span>
+              <BaseButton variant="default" size="md" @click="onInstallUpdate">重启并安装</BaseButton>
+            </div>
+            <p class="block-hint">安装版支持后台下载、退出时自动安装；便携版需手动下载新版本覆盖</p>
           </div>
         </div>
 
@@ -816,5 +929,61 @@ onMounted(() => {
   margin-top: 8px;
   word-break: break-all;
   line-height: 1.4;
+}
+/* 自动更新卡片 */
+.update-card {
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.update-mode {
+  font-size: 13px;
+  color: var(--text-1);
+  font-weight: 500;
+}
+.update-progress {
+  margin-top: 12px;
+}
+.progress-bar {
+  height: 6px;
+  background: var(--bg-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+.update-progress .block-hint {
+  margin-top: 6px;
+}
+.update-ready {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--primary);
+  font-weight: 500;
+}
+.update-card .block-hint {
+  margin-top: 12px;
+}
+.spinning {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

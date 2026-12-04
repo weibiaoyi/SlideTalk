@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Play, Check, Settings2 } from 'lucide-vue-next'
+import { Play, Pause, Check, Settings2 } from 'lucide-vue-next'
 import BaseSlider from '@/components/common/BaseSlider.vue'
 import BaseSwitch from '@/components/common/BaseSwitch.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
@@ -20,7 +20,8 @@ onMounted(() => {
 })
 
 const activeTab = ref<'voice' | 'duration' | 'subtitle'>('voice')
-const previewVoiceId = ref('')
+const previewSrc = ref('')
+const previewingVoiceId = ref('')
 
 // 音色选项从 voice store 动态加载，首项为"请选择音色"占位
 const voiceOptions = computed(() => [
@@ -62,7 +63,14 @@ function applyToAll() {
 
 async function previewVoice() {
   if (!slide.value) return
-  const voice = voiceStore.list.find((v) => v.id === slide.value!.voiceConfig.voiceId)
+  const voiceId = slide.value.voiceConfig.voiceId
+  // 正在试听当前音色时再次点击 → 停止
+  if (previewingVoiceId.value === voiceId && previewSrc.value) {
+    previewingVoiceId.value = ''
+    previewSrc.value = ''
+    return
+  }
+  const voice = voiceStore.list.find((v) => v.id === voiceId)
   if (!voice) {
     toast.warning('未找到该音色')
     return
@@ -82,7 +90,8 @@ async function previewVoice() {
       return
     }
   }
-  previewVoiceId.value = src
+  previewingVoiceId.value = voiceId
+  previewSrc.value = src
 }
 
 function updateDuration(patch: Record<string, unknown>) {
@@ -126,10 +135,11 @@ function openGlobalStyle() {
           <label class="form-label">试听</label>
           <div class="preview-row">
             <BaseButton variant="ghost" size="sm" @click="previewVoice">
-              <Play :size="14" />
-              试听音色
+              <Play v-if="!previewSrc" :size="14" />
+              <Pause v-else :size="14" />
+              {{ previewSrc ? '停止试听' : '试听音色' }}
             </BaseButton>
-            <AudioPlayer v-if="previewVoiceId" :src="previewVoiceId" />
+            <AudioPlayer v-if="previewSrc" :src="previewSrc" auto-play />
           </div>
         </div>
         <div class="form-row">

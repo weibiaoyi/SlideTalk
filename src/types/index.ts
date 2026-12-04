@@ -136,6 +136,22 @@ export interface ExportResult {
   error?: string
 }
 
+// ============ 我的作品（导出记录） ============
+export interface WorkRecord {
+  id: string
+  projectId: string
+  projectName: string
+  filePath: string
+  fileName: string
+  fileSize: number
+  duration: number
+  resolution: string
+  thumbPath: string | null
+  exportedAt: number
+  /** 文件是否仍存在于磁盘（可能被用户移动/删除） */
+  exists: boolean
+}
+
 // ============ LLM ============
 export type LlmMode = 'rewrite' | 'expand' | 'condense'
 

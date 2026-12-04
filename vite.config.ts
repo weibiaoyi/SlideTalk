@@ -14,7 +14,8 @@ export default defineConfig({
           build: {
             outDir: 'dist-electron',
             rollupOptions: {
-              external: ['electron']
+              // better-sqlite3 是原生模块，electron-updater 含动态 require，均必须 external，运行时从 node_modules 加载
+              external: ['electron', 'better-sqlite3', 'electron-updater']
             }
           }
         }

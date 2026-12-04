@@ -7,7 +7,9 @@ TTS/LLM 通过 HTTP 调外部服务
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
+import hashlib
 import io
 import logging
 import os
@@ -487,6 +489,66 @@ async def parse_ppt(ppt_path: str, thumb_dir: str) -> dict:
 # ----------------------------------------------------------------------
 # TTS 代理（调外部 OmniVoice 服务）
 # ----------------------------------------------------------------------
+# OmniVoice-Portable (tts-server.exe, OpenAI 兼容接口) 适配层
+# ----------------------------------------------------------------------
+_OMNI_LANG_MAP = {"zh": "chinese", "cn": "chinese", "chinese": "chinese",
+                  "en": "english", "english": "english"}
+
+# 已注册音色缓存（进程内存态：tts-server 重启后失效，合成失败时会自动重注册）
+_registered_voices: set = set()
+
+
+def _map_tts_language(language: Optional[str]) -> str:
+    """把应用内语种代码（zh/en）映射为 OmniVoice 服务端语种名"""
+    lang = (language or "zh").strip().lower()
+    return _OMNI_LANG_MAP.get(lang, "chinese")
+
+
+def _ref_to_wav_b64(ref_audio_path: str) -> str:
+    """参考音频统一转 24kHz 单声道 16bit wav 后 base64 编码。
+
+    便携版 tts-server 只接受标准 WAV（wav_b64 字段），
+    mp3/m4a/flac 等格式需先经 ffmpeg 转换。
+    """
+    ffmpeg = resolve_ffmpeg()
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        tmp_wav = tmp.name
+    try:
+        subprocess.run(
+            [ffmpeg, "-y", "-i", ref_audio_path, "-ac", "1", "-ar", "24000",
+             "-acodec", "pcm_s16le", tmp_wav],
+            check=True, capture_output=True, timeout=60,
+        )
+        with open(tmp_wav, "rb") as f:
+            return base64.b64encode(f.read()).decode("ascii")
+    finally:
+        try:
+            os.unlink(tmp_wav)
+        except OSError:
+            pass
+
+
+def _voice_name(ref_audio_path: str, ref_text: str) -> str:
+    """按参考音频路径 + 修改时间 + 逐字稿生成稳定音色名（内容变了自动换名重注册）"""
+    stat = os.stat(ref_audio_path)
+    key = f"{os.path.abspath(ref_audio_path)}|{stat.st_mtime_ns}|{ref_text}"
+    return "v_" + hashlib.md5(key.encode("utf-8")).hexdigest()[:12]
+
+
+async def _register_voice(client: httpx.AsyncClient, endpoint: str,
+                          name: str, ref_audio_path: str, ref_text: str) -> None:
+    """向 /v1/audio/voices 注册克隆音色（注册一次常驻服务内存）"""
+    wav_b64 = await asyncio.to_thread(_ref_to_wav_b64, ref_audio_path)
+    resp = await client.post(
+        f"{endpoint}/v1/audio/voices",
+        json={"name": name, "ref_text": ref_text, "wav_b64": wav_b64},
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"TTS 注册音色失败 (HTTP {resp.status_code}): {resp.text[:200]}")
+    _registered_voices.add(name)
+    logger.info(f"TTS 音色注册成功: {name} <- {ref_audio_path}")
+
+
 async def tts_generate(
     text: str,
     output_path: str,
@@ -494,6 +556,7 @@ async def tts_generate(
     ref_audio_path: Optional[str] = None,
     ref_text: str = "",
     language: str = "zh",
+    instructions: Optional[str] = None,
 ) -> dict:
     """调用外部 TTS 服务合成语音
 
@@ -502,37 +565,50 @@ async def tts_generate(
         output_path: 输出 wav 路径
         tts_endpoint: TTS 服务地址（如 http://localhost:8002）
         ref_audio_path: 参考音频路径（声音克隆模式，可选）
-        ref_text: 参考音频文本
+        ref_text: 参考音频逐字稿（克隆必填，服务端不做 ASR 自动转写）
         language: 语种
+        instructions: 声音设计关键词（如"女"/"男"，与参考音频二选一，
+                      词表：性别/年龄/音调/耳语/方言，逗号分隔）
 
     Returns:
         {"audio_path": "...", "duration": 5.2, "text": "..."}
     """
-    data = {"text": text, "language": language or "zh"}
-    if ref_text:
-        data["ref_text"] = ref_text
+    payload = {"input": text, "response_format": "wav",
+               "language": _map_tts_language(language)}
+    voice_name: Optional[str] = None
 
-    # 参考音频需要上传给 TTS 服务
+    # 声音设计模式：直接按关键词生成音色，不依赖参考音频/逐字稿
+    if instructions and instructions.strip():
+        payload["instructions"] = instructions.strip()
+
     async with httpx.AsyncClient(timeout=300.0) as client:
-        if ref_audio_path and os.path.exists(ref_audio_path):
-            # 根据扩展名动态设置 MIME 类型
-            ext = os.path.splitext(ref_audio_path)[1].lower()
-            mime_map = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac"}
-            mime = mime_map.get(ext, "application/octet-stream")
-            # 先上传参考音频
-            with open(ref_audio_path, "rb") as f:
-                files = {"file": (os.path.basename(ref_audio_path), f, mime)}
-                resp = await client.post(f"{tts_endpoint}/tts/upload-ref", files=files)
-            if resp.status_code != 200:
-                raise RuntimeError(f"TTS 上传参考音频失败 (HTTP {resp.status_code}): {resp.text[:200]}")
-            ref_path = resp.json().get("ref_path")
-            if ref_path:
-                data["ref_audio_path"] = ref_path
-            logger.info(f"TTS 参考音频上传成功: {ref_audio_path} (mime={mime}) → ref_path={ref_path}")
-        else:
+        if "instructions" not in payload and ref_audio_path and os.path.exists(ref_audio_path):
+            ref_text_clean = (ref_text or "").strip()
+            if ref_text_clean:
+                voice_name = _voice_name(ref_audio_path, ref_text_clean)
+                if voice_name not in _registered_voices:
+                    await _register_voice(client, tts_endpoint, voice_name,
+                                          ref_audio_path, ref_text_clean)
+                payload["voice"] = voice_name
+            else:
+                logger.warning(
+                    f"TTS 参考音频缺少 refText，便携版服务无法自动转写，本次使用默认音色: {ref_audio_path}")
+        elif ref_audio_path:
             logger.warning(f"TTS 无参考音频或文件不存在: {ref_audio_path}")
 
-        resp = await client.post(f"{tts_endpoint}/tts", data=data)
+        resp = await client.post(f"{tts_endpoint}/v1/audio/speech", json=payload)
+
+        # tts-server 重启后已注册音色丢失（内存态）：自动重注册并重试一次
+        if resp.status_code != 200 and voice_name:
+            logger.warning(f"TTS 合成失败(疑似音色失效)，重注册后重试: "
+                           f"HTTP {resp.status_code} {resp.text[:200]}")
+            _registered_voices.discard(voice_name)
+            try:
+                await _register_voice(client, tts_endpoint, voice_name,
+                                       ref_audio_path, (ref_text or "").strip())
+                resp = await client.post(f"{tts_endpoint}/v1/audio/speech", json=payload)
+            except RuntimeError as e:
+                logger.warning(f"TTS 重注册音色失败: {e}")
 
     if resp.status_code != 200:
         raise RuntimeError(f"TTS 合成失败 (HTTP {resp.status_code}): {resp.text[:200]}")
@@ -653,6 +729,7 @@ async def export_video(
     ref_audio_path: Optional[str] = None,
     ref_text: str = "",
     language: str = "zh",
+    instructions: Optional[str] = None,
     resolution: str = "1920:1080",
     bgm_path: Optional[str] = None,
     bgm_volume: float = 0.10,
@@ -705,6 +782,7 @@ async def export_video(
                     ref_audio_path=ref_audio_path,
                     ref_text=ref_text,
                     language=language,
+                    instructions=instructions,
                 )
             except Exception as e:
                 # TTS 失败兜底：生成 3 秒静音

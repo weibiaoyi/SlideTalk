@@ -1,10 +1,11 @@
-import type { Project, TtsResult, VoiceConfig, ExportOptions, ExportProgress, ExportResult, LlmMode, Music } from '@/types'
+import type { Project, TtsResult, VoiceConfig, ExportOptions, ExportProgress, ExportResult, LlmMode, Music, WorkRecord } from '@/types'
 
 // 渲染层 Service：封装 window.api 调用，提供类型安全接口
 // main 进程 IPC handler 转发到真实后端
 
 export const projectService = {
   list: (): Promise<Project[]> => window.api.project.list() as Promise<Project[]>,
+  get: (id: string): Promise<Project> => window.api.project.get(id) as Promise<Project>,
   save: (p: Project): Promise<boolean> => window.api.project.save(p),
   delete: (id: string): Promise<boolean> => window.api.project.delete(id),
   openFolder: (): Promise<boolean> => window.api.project.openFolder()
@@ -35,6 +36,13 @@ export const exportService = {
   cancel: (projectId: string): Promise<boolean> => window.api.exportVideo.cancel(projectId),
   onProgress: (cb: (e: ExportProgress) => void): (() => void) =>
     window.api.exportVideo.onProgress(cb)
+}
+
+export const worksService = {
+  list: (): Promise<WorkRecord[]> => window.api.works.list() as Promise<WorkRecord[]>,
+  delete: (id: string, deleteFile: boolean): Promise<{ success: boolean; error?: string }> =>
+    window.api.works.delete(id, deleteFile),
+  reveal: (id: string): Promise<{ success: boolean; error?: string }> => window.api.works.reveal(id)
 }
 
 export const systemService = {

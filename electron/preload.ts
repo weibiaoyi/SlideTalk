@@ -32,6 +32,7 @@ const api = {
   // 工程
   project: {
     list: () => ipcRenderer.invoke('project:list'),
+    get: (id: string) => ipcRenderer.invoke('project:get', id),
     save: (p: unknown) => ipcRenderer.invoke('project:save', p),
     delete: (id: string) => ipcRenderer.invoke('project:delete', id),
     openFolder: () => ipcRenderer.invoke('project:openFolder')
@@ -67,6 +68,44 @@ const api = {
       const handler = (_e: unknown, data: { projectId: string; phase: string; progress: number; message: string }) => cb(data)
       ipcRenderer.on('export:progress', handler)
       return () => ipcRenderer.removeListener('export:progress', handler)
+    }
+  },
+  // 我的作品（导出记录）
+  works: {
+    list: () => ipcRenderer.invoke('works:list'),
+    delete: (id: string, deleteFile: boolean) => ipcRenderer.invoke('works:delete', id, deleteFile),
+    reveal: (id: string) => ipcRenderer.invoke('works:reveal', id)
+  },
+  // 授权与激活
+  license: {
+    status: () => ipcRenderer.invoke('license:status'),
+    machineCode: () => ipcRenderer.invoke('license:machineCode'),
+    activate: (code: string) => ipcRenderer.invoke('license:activate', code),
+    deactivate: () => ipcRenderer.invoke('license:deactivate'),
+    onChanged: (cb: (s: unknown) => void) => {
+      const handler = (_e: unknown, s: unknown) => cb(s)
+      ipcRenderer.on('license:changed', handler)
+      return () => ipcRenderer.removeListener('license:changed', handler)
+    }
+  },
+  // 自动更新
+  updater: {
+    info: () => ipcRenderer.invoke('update:info'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onEvent: (cb: (e: {
+      type: 'checking' | 'available' | 'not-available' | 'progress' | 'downloaded' | 'error' | 'portable-available'
+      version?: string
+      percent?: number
+      transferred?: number
+      total?: number
+      bytesPerSecond?: number
+      message?: string
+      downloadUrl?: string
+    }) => void) => {
+      const handler = (_e: unknown, d: unknown) => cb(d as Parameters<typeof cb>[0])
+      ipcRenderer.on('update:event', handler)
+      return () => ipcRenderer.removeListener('update:event', handler)
     }
   },
   // 主题变化通知

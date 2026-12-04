@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 import { Play, Pause } from 'lucide-vue-next'
 import { useToast } from '@/composables/useToast'
 
-const props = defineProps<{ src: string }>()
+const props = defineProps<{ src: string; autoPlay?: boolean; volume?: number }>()
 const toast = useToast()
 
 const audioRef = ref<HTMLAudioElement | null>(null)
@@ -11,6 +11,13 @@ const playing = ref(false)
 const currentTime = ref(0)
 const duration = ref(0)
 const notified = ref(false)
+
+// volume: 0-1，实时设置到 audio 元素
+function applyVolume() {
+  if (audioRef.value && props.volume !== undefined) {
+    audioRef.value.volume = Math.min(1, Math.max(0, props.volume))
+  }
+}
 
 function formatTime(s: number): string {
   if (!s || isNaN(s)) return '0:00'
@@ -58,12 +65,22 @@ function onSeek(e: Event) {
   currentTime.value = v
 }
 
-watch(() => props.src, () => {
+// immediate: 首次挂载时也要触发自动播放（否则第一首要手动再点一次）
+watch(() => props.src, async () => {
   notified.value = false
   playing.value = false
   currentTime.value = 0
   duration.value = 0
-})
+  await nextTick()
+  applyVolume()
+  if (props.autoPlay) {
+    // 失败由 error 事件兜底提示
+    audioRef.value?.play().catch(() => {})
+  }
+}, { immediate: true })
+
+// 音量变化实时生效
+watch(() => props.volume, applyVolume)
 </script>
 
 <template>

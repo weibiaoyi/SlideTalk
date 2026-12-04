@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
-import { Home, Mic, Music, Settings } from 'lucide-vue-next'
+import { Home, Mic, Music, Clapperboard, Settings, KeyRound, BadgeCheck } from 'lucide-vue-next'
+import { useLicenseStore } from '@/stores/license'
+
+const license = useLicenseStore()
 
 const navItems = [
   { to: '/', label: '首页', icon: Home },
   { to: '/voices', label: '音色库', icon: Mic },
-  { to: '/music', label: '音乐库', icon: Music }
+  { to: '/music', label: '音乐库', icon: Music },
+  { to: '/works', label: '我的作品', icon: Clapperboard }
 ]
 </script>
 
@@ -30,6 +34,16 @@ const navItems = [
       <Settings :size="20" />
       <span>设置</span>
     </RouterLink>
+
+    <!-- 授权入口：试用版高亮提示激活；已激活显示状态 -->
+    <button
+      class="nav-item nav-activate"
+      :class="{ 'is-trial': license.isTrial }"
+      @click="license.openModal()"
+    >
+      <component :is="license.isTrial ? KeyRound : BadgeCheck" :size="20" />
+      <span>{{ license.isTrial ? '激活软件' : '已激活' }}</span>
+    </button>
 
     <div class="sidebar-footer">
       <div class="avatar">T</div>
@@ -73,6 +87,17 @@ const navItems = [
   background: var(--primary-bg);
   color: var(--primary-2);
   font-weight: 500;
+}
+button.nav-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+}
+.nav-activate.is-trial {
+  background: var(--primary-bg);
+  color: var(--primary-2);
 }
 .nav-divider {
   height: 1px;

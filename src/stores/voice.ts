@@ -9,7 +9,7 @@ const SYSTEM_VOICES: Voice[] = [
     description: '温柔女声，适合情感类内容',
     sampleUrl: './voices/xiaoxiao.mp3',
     refAudioPath: 'voices/xiaoxiao.mp3',
-    refText: '大家好，欢迎收听今天的分享。',
+    refText: '本节目由成都市广播电视台与喜马拉雅联合出品，每天十分钟畅享天下事。各位早上好，今天是二零二五年六月二十五号，今天新鲜有价值的新闻来啦。',
     favorite: true
   },
   {

@@ -96,11 +96,18 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function rename(id: string, name: string) {
-    const p = list.value.find((x) => x.id === id)
-    if (p) {
-      p.name = name
-      p.updatedAt = Date.now()
-      await projectService.save(p)
+    // 列表项只有元数据（slides 为空），必须先取全文再改名保存，否则会清空项目内容
+    const full = await projectService.get(id)
+    if (full) {
+      full.name = name
+      full.updatedAt = Date.now()
+      await projectService.save(full)
+      // 同步更新列表元数据
+      const p = list.value.find((x) => x.id === id)
+      if (p) {
+        p.name = name
+        p.updatedAt = full.updatedAt
+      }
     }
   }
 
@@ -110,14 +117,19 @@ export const useProjectStore = defineStore('project', () => {
 
   async function setCurrentById(id: string): Promise<Project | null> {
     window.api.debug.log(`[project] setCurrentById: 开始, id=${id}`)
-    let p = getById(id)
-    window.api.debug.log(`[project] setCurrentById: getById 结果: found=${!!p}`)
-    if (!p) {
-      await load()
-      p = getById(id)
-      window.api.debug.log(`[project] setCurrentById: load 后再查: found=${!!p}`)
+    // 按需加载：列表里只有元数据，进入编辑器时从 SQLite 取完整项目（含 slides）
+    let p: Project | null = null
+    try {
+      p = await projectService.get(id)
+    } catch (e) {
+      window.api.debug.log(`[project] setCurrentById: projectService.get 失败: ${(e as Error).message}`)
     }
-    current.value = p || null
+    if (!p) {
+      // 兜底：新建项目刚保存、或库里暂未命中时，从内存列表找（新建流程刚 unshift 的完整对象）
+      p = getById(id) || null
+      window.api.debug.log(`[project] setCurrentById: get 未命中, 列表兜底: found=${!!p}`)
+    }
+    current.value = p
     const thumb = current.value?.slides[0]?.thumbPath
     window.api.debug.log(`[project] setCurrentById: 完成, slides[0].thumbPath 前缀=${thumb?.substring(0, 40) || '(空)'}, len=${thumb?.length || 0}`)
     return current.value

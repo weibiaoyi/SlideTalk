@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { CheckCircle2, FolderOpen, X, Loader2 } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import { CheckCircle2, FolderOpen, X, Loader2, Clapperboard } from 'lucide-vue-next'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseButton from '@/components/common/BaseButton.vue'
 import type { ExportOptions, ExportProgress, ExportResult } from '@/types'
@@ -15,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [v: boolean]; close: [] }>()
 
 const toast = useToast()
+const router = useRouter()
 
 const phaseWeights: Record<ExportProgress['phase'], number> = {
   voice: 0.3,
@@ -105,6 +107,13 @@ async function openFolder() {
   if (result.value?.filePath) {
     await systemService.openPath(result.value.filePath)
   }
+}
+
+// 跳到"我的作品"列表回看刚导出的视频
+function goWorks() {
+  emit('update:modelValue', false)
+  emit('close')
+  router.push('/works')
 }
 
 function formatSize(bytes: number): string {
@@ -220,6 +229,15 @@ onUnmounted(() => {
         >
           <FolderOpen :size="14" />
           打开文件位置
+        </BaseButton>
+        <BaseButton
+          v-if="status === 'success'"
+          variant="ghost"
+          size="md"
+          @click="goWorks"
+        >
+          <Clapperboard :size="14" />
+          查看作品
         </BaseButton>
         <BaseButton variant="primary" size="md" @click="onClose">关闭</BaseButton>
       </template>

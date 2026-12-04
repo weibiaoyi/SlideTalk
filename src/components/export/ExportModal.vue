@@ -7,9 +7,11 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseSwitch from '@/components/common/BaseSwitch.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSlider from '@/components/common/BaseSlider.vue'
+import AudioPlayer from '@/components/editor/AudioPlayer.vue'
 import type { ExportOptions } from '@/types'
 import { useSettingsStore } from '@/stores/settings'
 import { useMusicStore } from '@/stores/music'
+import { useLicenseStore } from '@/stores/license'
 import { useToast } from '@/composables/useToast'
 import { systemService } from '@/services'
 
@@ -18,9 +20,12 @@ const emit = defineEmits<{ 'update:modelValue': [v: boolean]; confirm: [opts: Ex
 
 const settingsStore = useSettingsStore()
 const musicStore = useMusicStore()
+const license = useLicenseStore()
 const toast = useToast()
 
 const showAdvanced = ref(false)
+// BGM 试听
+const previewSrc = ref('')
 
 // 进入时加载音乐库（用于 BGM 选择）
 onMounted(() => {
@@ -158,7 +163,27 @@ function onCancel() {
 
 // 弹窗打开时，如果未设置过输出路径，自动弹出目录选择器
 watch(() => props.modelValue, (v) => {
-  if (v) initForm()
+  if (v) {
+    initForm()
+  } else {
+    // 关闭弹窗时停止 BGM 试听
+    previewSrc.value = ''
+  }
+})
+
+// 选中/切换 BGM 音乐 → 自动试听播放
+watch(() => form.bgmMusicId, (id) => {
+  if (!form.bgmEnabled || !id) {
+    previewSrc.value = ''
+    return
+  }
+  const music = musicStore.getById(id)
+  previewSrc.value = music?.url || ''
+})
+
+// 关闭 BGM → 停止试听
+watch(() => form.bgmEnabled, (v) => {
+  if (!v) previewSrc.value = ''
 })
 </script>
 
@@ -171,6 +196,11 @@ watch(() => props.modelValue, (v) => {
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
     <div class="export-form">
+      <!-- 试用版提示：导出带水印且限 5 页 -->
+      <div v-if="license.isTrial" class="trial-notice">
+        试用版：导出视频将带水印，且最多导出前 5 页。
+        <button class="trial-link" @click="license.openModal()">立即激活 →</button>
+      </div>
       <div class="form-section">
         <div class="section-title">基础参数</div>
         <div class="form-grid">
@@ -271,6 +301,10 @@ watch(() => props.modelValue, (v) => {
               @update:model-value="(v: number) => form.bgmVolume = v"
             />
           </div>
+          <div v-if="previewSrc" class="form-item full">
+            <label>试听预览 <span class="hint">（音量随上方滑块实时变化）</span></label>
+            <AudioPlayer :src="previewSrc" auto-play :volume="form.bgmVolume / 100" />
+          </div>
         </div>
         <div v-if="form.bgmEnabled && musicStore.list.filter(m => m.filePath).length === 0" class="bgm-empty-hint">
           音乐库为空，请先到「音乐库」页面上传音乐
@@ -291,6 +325,27 @@ watch(() => props.modelValue, (v) => {
   flex-direction: column;
   gap: 20px;
 }
+.trial-notice {
+  background: var(--primary-bg);
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trial-link {
+  background: none;
+  border: none;
+  color: var(--primary-2);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+}
+.trial-link:hover { text-decoration: underline; }
 .form-section {
   display: flex;
   flex-direction: column;

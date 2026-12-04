@@ -1,12 +1,31 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, dialog, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, dialog, shell, protocol, net } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { execFile } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { generateSeedProjects } from './services/mock/seedData'
+import { initDb, projectRepo, voiceRepo, musicRepo, settingRepo, workRepo } from './db'
 import { startBackend, stopBackend, getBackendUrl, isBackendRunning, getLastError, getLogPath } from './services/pythonService'
+import { startTtsServer, stopTtsServer } from './services/ttsServerService'
 import * as backend from './services/real/backendClient'
+import { getMachineCode, getLicenseStatus, activateLicense, deactivateLicense, startLicenseScheduler, TRIAL_MAX_SLIDES } from './services/licenseService'
+import { startUpdateService, checkForUpdates, getUpdateInfo, installUpdate } from './services/updateService'
 
-// ============ 自实现 JSON Store（替代 electron-store，CJS 兼容） ============
+// 部分 IDE（Trae/VSCode 等 Electron 应用）会把 ELECTRON_FORCE_IS_PACKAGED 透传给子进程，
+// 导致 dev 模式被误判为打包环境（找不到 .venv 后端）。按真实启动方式修正。
+if (process.defaultApp === true) {
+  delete process.env.ELECTRON_FORCE_IS_PACKAGED
+}
+
+// ============ works:// 私有协议（"我的作品"视频/缩略图播放） ============
+// 渲染进程通过 works://video/<id> 播放视频、works://thumb/<id> 显示缩略图；
+// 协议处理器只允许访问 exports 表中登记过的文件，避免任意本地文件读取。
+// stream: true 使视频元素支持 Range 请求（拖动进度条）。
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'works', privileges: { standard: true, secure: true, stream: true } }
+])
+
+// ============ 设置存储（SQLite settings 表，替代原 settings.json） ============
 type StoreData = Record<string, unknown>
 const SETTINGS_DEFAULTS: StoreData = {
   theme: 'system',
@@ -32,48 +51,16 @@ const SETTINGS_DEFAULTS: StoreData = {
   windowBounds: { width: 1440, height: 900, x: undefined, y: undefined }
 }
 
-let storeData: StoreData = { ...SETTINGS_DEFAULTS }
-let storePath = ''
-
-function ensureStoreDir(): string {
-  const dir = path.join(app.getPath('userData'), 'config')
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-  return dir
-}
-
-function loadStore() {
-  storePath = path.join(ensureStoreDir(), 'settings.json')
-  try {
-    if (fs.existsSync(storePath)) {
-      const content = fs.readFileSync(storePath, 'utf8')
-      const parsed = JSON.parse(content) as StoreData
-      storeData = { ...SETTINGS_DEFAULTS, ...parsed }
-    } else {
-      storeData = { ...SETTINGS_DEFAULTS }
-      saveStore()
-    }
-  } catch {
-    storeData = { ...SETTINGS_DEFAULTS }
-  }
-}
-
-function saveStore() {
-  if (!storePath) storePath = path.join(ensureStoreDir(), 'settings.json')
-  const tmp = storePath + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(storeData, null, 2), 'utf8')
-  fs.renameSync(tmp, storePath)
-}
-
 const store = {
   get<T = unknown>(key: string): T {
-    return storeData[key] as T
+    const v = settingRepo.get(key)
+    return (v === undefined ? SETTINGS_DEFAULTS[key] : v) as T
   },
   set(key: string, value: unknown) {
-    storeData[key] = value
-    saveStore()
+    settingRepo.set(key, value)
   },
   getAll(): StoreData {
-    return { ...storeData }
+    return { ...SETTINGS_DEFAULTS, ...settingRepo.all() }
   }
 }
 
@@ -130,8 +117,22 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  loadStore()
+  // 初始化 SQLite（打开库、建表、旧 JSON 数据自动迁移）
+  initDb()
   nativeTheme.themeSource = (store.get('theme') as 'system' | 'light' | 'dark') || 'system'
+
+  // works:// 协议处理器：按作品 id 服务视频/缩略图文件（仅限 exports 表登记的路径）
+  protocol.handle('works', (request) => {
+    const url = new URL(request.url)
+    const kind = url.hostname // 'video' | 'thumb'
+    const id = decodeURIComponent(url.pathname.replace(/^\//, ''))
+    const rec = workRepo.get(id)
+    if (!rec) return new Response(null, { status: 404 })
+    const p = kind === 'thumb' ? rec.thumbPath : rec.filePath
+    if (!p || !fs.existsSync(p)) return new Response(null, { status: 404 })
+    return net.fetch(pathToFileURL(p).toString())
+  })
+
   await seedProjectsIfEmpty()
   createWindow()
 
@@ -139,6 +140,28 @@ app.whenReady().then(async () => {
   startBackend().catch((e) => {
     console.error('[main] Python 后端启动失败:', e)
   })
+
+  // 启动授权心跳调度器（7 天心跳 + 14 天宽限），状态变化推送给渲染进程
+  startLicenseScheduler((status) => {
+    mainWindow?.webContents.send('license:changed', status)
+  })
+
+  // 自动更新：启动 10 秒后静默检查（安装版 electron-updater；便携版比对 latest.yml 提示手动下载）
+  startUpdateService((e) => {
+    mainWindow?.webContents.send('update:event', e)
+  })
+
+  // 异步启动 OmniVoice 便携版 TTS 服务（端口取自 ttsEndpoint 配置，默认 8002）
+  // 端口被占用（用户自起服务）或便携包缺失时静默跳过，不阻塞应用
+  const ttsEndpoint = (store.get('ttsEndpoint') as string) || 'http://localhost:8002'
+  try {
+    const ttsPort = Number(new URL(ttsEndpoint).port) || 8002
+    startTtsServer(ttsPort).catch((e) => {
+      console.error('[main] TTS 服务启动失败:', e)
+    })
+  } catch {
+    console.error('[main] ttsEndpoint 配置无效:', ttsEndpoint)
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -152,28 +175,33 @@ app.on('window-all-closed', () => {
 // 退出前关闭 Python 后端（before-quit: 最早退出钩子，确保 taskkill 有时间执行）
 app.on('before-quit', () => {
   stopBackend()
+  stopTtsServer()
 })
 
 // will-quit 兜底：在所有窗口关闭后、应用真正退出前再调一次
 // 防止 before-quit 未触发（如 cmd+Q 直接退出、系统关机）导致后端进程残留
 app.on('will-quit', () => {
   stopBackend()
+  stopTtsServer()
 })
 
 // 进程信号兜底：Ctrl+C、IDE 停止按钮、kill 命令等场景
 // 不依赖 Electron 事件，直接在 Node 层清理后端
 process.on('SIGINT', () => {
   stopBackend()
+  stopTtsServer()
   process.exit(0)
 })
 process.on('SIGTERM', () => {
   stopBackend()
+  stopTtsServer()
   process.exit(0)
 })
 // Electron 主进程未捕获异常时也尝试清理后端，避免孤儿进程
 process.on('uncaughtException', (err) => {
   console.error('[main] uncaughtException:', err)
   stopBackend()
+  stopTtsServer()
   process.exit(1)
 })
 
@@ -202,6 +230,25 @@ ipcMain.handle('settings:set', (_e, key: string, value: unknown) => {
   return true
 })
 ipcMain.handle('settings:getAll', () => store.getAll())
+
+// ============ IPC: 授权与激活 ============
+ipcMain.handle('license:status', () => getLicenseStatus())
+ipcMain.handle('license:machineCode', () => getMachineCode())
+ipcMain.handle('license:activate', async (_e, code: string) => {
+  const status = await activateLicense(code)
+  mainWindow?.webContents.send('license:changed', status)
+  return status
+})
+ipcMain.handle('license:deactivate', async () => {
+  const status = await deactivateLicense()
+  mainWindow?.webContents.send('license:changed', status)
+  return status
+})
+
+// ============ IPC: 自动更新 ============
+ipcMain.handle('update:info', () => getUpdateInfo())
+ipcMain.handle('update:check', () => checkForUpdates())
+ipcMain.handle('update:install', () => installUpdate())
 
 // ============ IPC: 系统 ============
 ipcMain.handle('system:openExternal', (_e, url: string) => shell.openExternal(url))
@@ -259,25 +306,17 @@ ipcMain.on('debug:log', (_e, msg: string) => {
   }
 })
 
-// ============ IPC: 工程文件存储 ============
-const projectsDir = path.join(app.getPath('userData'), 'projects')
-if (!fs.existsSync(projectsDir)) {
-  fs.mkdirSync(projectsDir, { recursive: true })
-}
-
 // ============ IPC: 音色库存储 ============
 const voicesDir = path.join(app.getPath('userData'), 'voices')
 if (!fs.existsSync(voicesDir)) {
   fs.mkdirSync(voicesDir, { recursive: true })
 }
-const voicesJsonPath = path.join(app.getPath('userData'), 'voices.json')
 
 // ============ IPC: 音乐库存储 ============
 const musicDir = path.join(app.getPath('userData'), 'music')
 if (!fs.existsSync(musicDir)) {
   fs.mkdirSync(musicDir, { recursive: true })
 }
-const musicJsonPath = path.join(app.getPath('userData'), 'music.json')
 
 // ============ FFmpeg 辅助：参考音频时长检测与裁剪 ============
 // 参考音频超过此时长（秒）将自动裁剪，避免 OmniVoice 处理过长音频时 GPU 卡死
@@ -339,67 +378,92 @@ function trimAudio(ffmpegPath: string, srcPath: string, destPath: string, maxSec
 
 // 首次启动写入 6 个预置项目
 async function seedProjectsIfEmpty() {
-  const files = await fs.promises.readdir(projectsDir)
-  const jsonFiles = files.filter((f) => f.endsWith('.json'))
-  if (jsonFiles.length === 0) {
+  if (projectRepo.count() === 0) {
     const seeds = generateSeedProjects()
     for (const p of seeds) {
-      await atomicWrite(path.join(projectsDir, `${p.id}.json`), JSON.stringify(p, null, 2))
+      projectRepo.save(p as unknown as Record<string, unknown>)
     }
+    debugLogMain(`seedProjectsIfEmpty: 已写入 ${seeds.length} 个预置项目`)
   }
-}
-
-async function atomicWrite(file: string, data: string) {
-  const tmp = file + '.tmp'
-  await fs.promises.writeFile(tmp, data, 'utf8')
-  await fs.promises.rename(tmp, file)
 }
 
 ipcMain.handle('project:list', async () => {
-  const files = await fs.promises.readdir(projectsDir)
-  const projects: unknown[] = []
-  for (const f of files) {
-    if (!f.endsWith('.json')) continue
-    try {
-      const content = await fs.promises.readFile(path.join(projectsDir, f), 'utf8')
-      const p = JSON.parse(content)
-      projects.push(p)
-      const slides = (p as { slides?: { thumbPath?: string }[] })?.slides
-      debugLogMain(`project:list: 文件=${f} slides[0].thumbPath=${slides?.[0]?.thumbPath?.substring(0, 30) || '(空)'}, len=${slides?.[0]?.thumbPath?.length || 0}`)
-    } catch {
-      // skip corrupt file
-    }
-  }
+  // 按需加载：列表只返回元数据（不含 slides 大字段），编辑器通过 project:get 取全文
+  const projects = projectRepo.listMeta()
+  debugLogMain(`project:list: 返回 ${projects.length} 个项目（仅元数据）`)
   return projects
+})
+
+ipcMain.handle('project:get', async (_e, id: string) => {
+  const project = projectRepo.get(id)
+  if (!project) throw new Error('项目不存在: ' + id)
+  const slides = (project as { slides?: { thumbPath?: string }[] })?.slides
+  debugLogMain(`project:get: id=${id} slides=${slides?.length || 0}, slides[0].thumbPath len=${slides?.[0]?.thumbPath?.length || 0}`)
+  return project
 })
 
 ipcMain.handle('project:save', async (_e, project: unknown) => {
   const p = project as { id: string; slides?: { thumbPath?: string }[] }
   if (!p?.id) throw new Error('Project id required')
   debugLogMain(`project:save: id=${p.id} slides[0].thumbPath=${p.slides?.[0]?.thumbPath?.substring(0, 30) || '(空)'}, len=${p.slides?.[0]?.thumbPath?.length || 0}`)
-  await atomicWrite(path.join(projectsDir, `${p.id}.json`), JSON.stringify(project, null, 2))
+  projectRepo.save(project as Record<string, unknown>)
   return true
 })
 
 ipcMain.handle('project:delete', async (_e, id: string) => {
-  const file = path.join(projectsDir, `${id}.json`)
-  if (fs.existsSync(file)) await fs.promises.unlink(file)
+  projectRepo.delete(id)
   return true
 })
 
 ipcMain.handle('project:openFolder', () => {
-  shell.openPath(projectsDir)
+  // 项目已存入 SQLite 单库文件，直接打开 userData 目录（库文件 ppt-video.db 所在位置）
+  shell.openPath(app.getPath('userData'))
   return true
+})
+
+// ============ IPC: 我的作品（导出记录，记录型：文件留在用户自选目录） ============
+ipcMain.handle('works:list', async () => {
+  const list = workRepo.list().map((r) => ({ ...r, exists: fs.existsSync(r.filePath) }))
+  debugLogMain(`works:list: 返回 ${list.length} 条作品记录`)
+  return list
+})
+
+ipcMain.handle('works:delete', async (_e, id: string, deleteFile: boolean) => {
+  const rec = workRepo.get(id)
+  if (!rec) return { success: true, error: '记录不存在' }
+  try {
+    // 可选连视频文件一起删（移入系统回收站，可恢复）
+    if (deleteFile && fs.existsSync(rec.filePath)) {
+      await shell.trashItem(rec.filePath)
+    }
+    // 缩略图是应用自己生成的，总是清理
+    if (rec.thumbPath && fs.existsSync(rec.thumbPath)) {
+      try { fs.unlinkSync(rec.thumbPath) } catch { /* 忽略 */ }
+    }
+    workRepo.delete(id)
+    debugLogMain(`works:delete: id=${id}, deleteFile=${deleteFile}`)
+    return { success: true }
+  } catch (err) {
+    return { success: false, error: (err as Error).message }
+  }
+})
+
+ipcMain.handle('works:reveal', (_e, id: string) => {
+  const rec = workRepo.get(id)
+  if (!rec) return { success: false, error: '记录不存在' }
+  if (!fs.existsSync(rec.filePath)) return { success: false, error: '视频文件不存在（可能已被移动或删除）' }
+  shell.showItemInFolder(rec.filePath)
+  return { success: true }
 })
 
 // ============ IPC: 业务接口（调用本地 Python 后端）============
 // 配置读取辅助
 function getTtsConfig(): backend.TtsConfig {
   return {
-    ttsEndpoint: (storeData.ttsEndpoint as string) || 'http://localhost:8002',
-    refAudioPath: (storeData.ttsRefAudioPath as string) || undefined,
-    refText: (storeData.ttsRefText as string) || undefined,
-    language: (storeData.ttsLanguage as string) || 'zh',
+    ttsEndpoint: (store.get('ttsEndpoint') as string) || 'http://localhost:8002',
+    refAudioPath: (store.get('ttsRefAudioPath') as string) || undefined,
+    refText: (store.get('ttsRefText') as string) || undefined,
+    language: (store.get('ttsLanguage') as string) || 'zh',
   }
 }
 
@@ -428,31 +492,67 @@ function resolveVoiceRefAudio(voiceId: string | undefined): string | undefined {
     debugLogMain(`resolveVoiceRefAudio: 系统音色 ${voiceId} 参考音频不存在: ${abs}`)
     return undefined
   }
-  // 2. 自定义音色（从 voices.json 读取）
+  // 2. 自定义音色（从 SQLite voices 表读取）
   try {
-    if (fs.existsSync(voicesJsonPath)) {
-      const data = JSON.parse(fs.readFileSync(voicesJsonPath, 'utf8')) as Array<{ id: string; refAudioPath?: string }>
-      const v = data.find((x) => x.id === voiceId)
-      if (v?.refAudioPath) {
-        if (path.isAbsolute(v.refAudioPath) && fs.existsSync(v.refAudioPath)) {
-          return v.refAudioPath
-        }
-        // 兜底：当作相对路径解析
-        const abs = path.join(__dirname, '..', 'public', v.refAudioPath)
-        if (fs.existsSync(abs)) return abs
+    const voices = voiceRepo.list() as Array<{ id: string; refAudioPath?: string }>
+    const v = voices.find((x) => x.id === voiceId)
+    if (v?.refAudioPath) {
+      if (path.isAbsolute(v.refAudioPath) && fs.existsSync(v.refAudioPath)) {
+        return v.refAudioPath
       }
+      // 兜底：当作相对路径解析
+      const abs = path.join(__dirname, '..', 'public', v.refAudioPath)
+      if (fs.existsSync(abs)) return abs
     }
   } catch (e) {
     debugLogMain(`resolveVoiceRefAudio: 读取自定义音色失败: ${(e as Error).message}`)
   }
   return undefined
 }
+// 系统内置音色声音设计关键词（无需参考音频/逐字稿的兜底模式）。
+// 原因：便携版 TTS 服务克隆要求逐字稿与参考录音严格一致（一字不差），
+// 未验证逐字稿的音色走声音设计，已验证的走克隆。
+const SYSTEM_VOICES_INSTRUCTIONS: Record<string, string> = {
+  v2: '男',  // xiaoyu.mp3 逐字稿未验证，暂用声音设计
+}
+
+/** 系统音色返回声音设计关键词；非系统音色返回 undefined */
+function resolveVoiceInstructions(voiceId: string | undefined): string | undefined {
+  if (!voiceId) return undefined
+  return SYSTEM_VOICES_INSTRUCTIONS[voiceId]
+}
+
 function getLlmConfig(): backend.LlmConfig {
   return {
-    apiKey: (storeData.llmApiKey as string) || '',
-    apiBase: (storeData.llmApiBase as string) || 'https://api.siliconflow.cn/v1',
-    model: (storeData.llmModel as string) || 'deepseek-ai/DeepSeek-V3',
+    apiKey: (store.get('llmApiKey') as string) || '',
+    apiBase: (store.get('llmApiBase') as string) || 'https://api.siliconflow.cn/v1',
+    model: (store.get('llmModel') as string) || 'deepseek-ai/DeepSeek-V3',
   }
+}
+
+// 系统内置音色参考逐字稿（与 src/stores/voice.ts 保持一致）
+// 便携版 TTS 服务克隆必填 refText（服务端无 ASR 自动转写），须与录音一字不差
+const SYSTEM_VOICES_REF_TEXT: Record<string, string> = {
+  v1: '本节目由成都市广播电视台与喜马拉雅联合出品，每天十分钟畅享天下事。各位早上好，今天是二零二五年六月二十五号，今天新鲜有价值的新闻来啦。',
+  v2: '大家好，今天我们来学习一个重要的知识点。',
+}
+
+/** 根据 voiceId 查找参考音频逐字稿
+ *  - 系统音色 (v1/v2)：返回内置逐字稿
+ *  - 自定义音色：从 SQLite voices 表读取 refText
+ *  - 未找到：返回 undefined（后端会回退到默认音色并记录警告）
+ */
+function resolveVoiceRefText(voiceId: string | undefined): string | undefined {
+  if (!voiceId || voiceId === 'default') return undefined
+  if (SYSTEM_VOICES_REF_TEXT[voiceId]) return SYSTEM_VOICES_REF_TEXT[voiceId]
+  try {
+    const voices = voiceRepo.list() as Array<{ id: string; refText?: string }>
+    const v = voices.find((x) => x.id === voiceId)
+    return v?.refText?.trim() || undefined
+  } catch (e) {
+    debugLogMain(`resolveVoiceRefText: 读取自定义音色失败: ${(e as Error).message}`)
+  }
+  return undefined
 }
 
 // 分辨率映射
@@ -501,18 +601,25 @@ ipcMain.handle('ppt:parse', async (_e, filePath: string) => {
 
 ipcMain.handle('tts:generate', async (_e, text: string, _voice: unknown, refAudioPath?: string, refText?: string) => {
   const baseConfig = getTtsConfig()
+  // 系统音色（v1/v2）走声音设计关键词，不使用参考音频
+  const voiceId = (_voice as { voiceId?: string } | null)?.voiceId
+  const sysInstructions = resolveVoiceInstructions(voiceId)
   // 前端传的 refAudioPath 覆盖全局配置（相对路径 → 绝对路径）
   let resolvedRefAudio = baseConfig.refAudioPath
   let resolvedRefText: string | undefined = baseConfig.refText
-  if (refAudioPath) {
+  if (sysInstructions) {
+    resolvedRefAudio = undefined
+    resolvedRefText = undefined
+    debugLogMain(`tts:generate: 系统音色 ${voiceId} 使用声音设计: "${sysInstructions}"`)
+  } else if (refAudioPath) {
     const absPath = path.isAbsolute(refAudioPath)
       ? refAudioPath
       : path.join(__dirname, '..', 'public', refAudioPath)
     if (fs.existsSync(absPath)) {
       resolvedRefAudio = absPath
-      // 使用音色库音色时不传 refText，让 OmniVoice 自动用 ASR 转写参考音频
+      // refText 由前端从音色库透传（便携版 TTS 服务克隆必填，服务端无 ASR 自动转写）
       resolvedRefText = refText
-      debugLogMain(`tts:generate: 使用音色参考音频 ${absPath}, refText=${refText ? '(已传)' : '(空,用ASR自动转写)'}`)
+      debugLogMain(`tts:generate: 使用音色参考音频 ${absPath}, refText=${refText ? '(已传)' : '(空,将使用默认音色)'}`)
     } else {
       debugLogMain(`tts:generate: 参考音频不存在 ${absPath}, fallback 到全局配置`)
     }
@@ -523,6 +630,7 @@ ipcMain.handle('tts:generate', async (_e, text: string, _voice: unknown, refAudi
       ...baseConfig,
       refAudioPath: resolvedRefAudio,
       refText: resolvedRefText,
+      instructions: sysInstructions,
     })
     debugLogMain(`tts:generate: 成功, 耗时=${((Date.now() - tStart) / 1000).toFixed(1)}s, duration=${result.duration}s`)
     return result
@@ -563,11 +671,10 @@ ipcMain.handle('music:import', async (_e, filePath: string) => {
 
 ipcMain.handle('music:load', async () => {
   try {
-    if (!fs.existsSync(musicJsonPath)) return []
-    const data = JSON.parse(await fs.promises.readFile(musicJsonPath, 'utf8')) as Array<{
+    const data = musicRepo.list() as Array<{
       filePath?: string; url?: string; format?: string; name?: string
     }>
-    // 从 filePath 重新生成 data URL（避免在 JSON 中存储大体积 base64）
+    // 从 filePath 重新生成 data URL（避免在库中存储大体积 base64）
     for (const m of data) {
       if (m.filePath && fs.existsSync(m.filePath) && !m.url) {
         try {
@@ -587,12 +694,12 @@ ipcMain.handle('music:load', async () => {
 
 ipcMain.handle('music:save', async (_e, musicList: unknown[]) => {
   try {
-    // 剥离 data URL，避免 music.json 膨胀（加载时从 filePath 重新生成）
+    // 剥离 data URL，避免库膨胀（加载时从 filePath 重新生成）
     const stripped = (musicList as Array<{ url?: string; filePath?: string }>).map((m) => {
       const { url: _url, ...rest } = m
-      return rest
+      return rest as Record<string, unknown>
     })
-    await atomicWrite(musicJsonPath, JSON.stringify(stripped, null, 2))
+    musicRepo.saveAll(stripped)
     debugLogMain(`music:save: 保存 ${stripped.length} 条音乐`)
   } catch (e) {
     throw new Error('保存音乐列表失败: ' + (e as Error).message)
@@ -613,11 +720,7 @@ ipcMain.handle('music:delete-audio', async (_e, filePath: string) => {
 // ============ IPC: 音色库管理 ============
 ipcMain.handle('voice:load', async () => {
   try {
-    if (!fs.existsSync(voicesJsonPath)) {
-      return []
-    }
-    const data = await fs.promises.readFile(voicesJsonPath, 'utf8')
-    return JSON.parse(data)
+    return voiceRepo.list()
   } catch (e) {
     debugLogMain(`voice:load 失败: ${(e as Error).message}`)
     return []
@@ -626,7 +729,7 @@ ipcMain.handle('voice:load', async () => {
 
 ipcMain.handle('voice:save', async (_e, voices: unknown[]) => {
   try {
-    await atomicWrite(voicesJsonPath, JSON.stringify(voices, null, 2))
+    voiceRepo.saveAll(voices as Record<string, unknown>[])
     debugLogMain(`voice:save 保存 ${voices.length} 条音色`)
   } catch (e) {
     throw new Error('保存音色失败: ' + (e as Error).message)
@@ -711,10 +814,8 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
 
   let tmpDir = ''
   try {
-    // 从 projectsDir 加载 project
-    const projectFile = path.join(projectsDir, `${projectId}.json`)
-    if (!fs.existsSync(projectFile)) throw new Error('项目不存在: ' + projectId)
-    const project = JSON.parse(await fs.promises.readFile(projectFile, 'utf8')) as {
+    // 从 SQLite 加载 project
+    const project = projectRepo.get(projectId) as {
       slides: {
         audioUrl?: string
         thumbPath: string
@@ -723,7 +824,8 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
         voiceConfig?: { voiceId: string; speed: number; pitch: number; volume: number }
         subtitleConfig?: { enabled: boolean; content: string }
       }[]
-    }
+    } | null
+    if (!project) throw new Error('项目不存在: ' + projectId)
 
     const options = opts as {
       resolution: string
@@ -736,6 +838,26 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
 
     if (!options || !options.outputPath || !options.fileName) {
       throw new Error(`导出参数不完整: outputPath=${options?.outputPath}, fileName=${options?.fileName}`)
+    }
+
+    // === 授权闸门：试用版限 5 页 + 导出水印 ===
+    const licenseStatus = await getLicenseStatus()
+    const isTrial = !licenseStatus.activated
+    if (isTrial) {
+      if (project.slides.length > TRIAL_MAX_SLIDES) {
+        const msg = `试用版最多导出前 ${TRIAL_MAX_SLIDES} 页（当前 ${project.slides.length} 页），请在左侧"激活软件"解锁完整版`
+        debugLogMain(`export:video: 试用版页数拦截: ${project.slides.length} 页`)
+        return { success: false, error: msg }
+      }
+      debugLogMain(`export:video: 试用模式，导出将带水印（${project.slides.length} 页）`)
+    }
+
+    // 试用版水印字体：微软雅黑 → 黑体 → 找不到则跳过水印（不阻断导出）
+    let trialFontFile: string | null = null
+    if (isTrial) {
+      for (const f of ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf']) {
+        if (fs.existsSync(f)) { trialFontFile = f; break }
+      }
     }
 
     const outputFile = path.join(options.outputPath, `${options.fileName}.mp4`)
@@ -788,12 +910,16 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
         const slide = slides[idx]
         sendProgress('voice', (j + 1) / needTtsIndices.length, `正在合成语音 ${j + 1}/${needTtsIndices.length}（第 ${idx + 1} 页）`)
         try {
-          // 根据每页 voiceConfig.voiceId 查找参考音频（不传 refText，让 OmniVoice 自动 ASR 转写）
-          const refAudio = resolveVoiceRefAudio(slide.voiceConfig?.voiceId)
+          // 根据每页 voiceConfig.voiceId 解析：系统音色→声音设计关键词；自定义音色→参考音频+逐字稿
+          const voiceId = slide.voiceConfig?.voiceId
+          const sysInstructions = resolveVoiceInstructions(voiceId)
+          const refAudio = sysInstructions ? undefined : resolveVoiceRefAudio(voiceId)
+          const refText = sysInstructions ? undefined : resolveVoiceRefText(voiceId)
           const ttsResult = await backend.ttsGenerate(slide.script, {
             ...getTtsConfig(),
             refAudioPath: refAudio,
-            refText: undefined,
+            refText,
+            instructions: sysInstructions,
           })
           slide.audioUrl = ttsResult.audioUrl
           slide.audioDuration = ttsResult.duration
@@ -841,6 +967,13 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       // 3. ffmpeg：图片 + 音频 → mp4 片段（可选烧录字幕）
       const segPath = path.join(tmpDir, `segment_${i}.mp4`)
       let vfFilter = `scale=${resolution}`
+      // 试用版水印：画面下方居中半透明文字
+      if (trialFontFile) {
+        const outHeight = parseInt(resolution.split(':')[1] || '1080', 10)
+        const fontSize = Math.round(outHeight / 22)
+        const escapedFont = trialFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
+        vfFilter += `,drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`
+      }
       // 字幕烧录：如果开启字幕且该页启用了字幕，生成 .srt 并加 subtitles filter
       // content 为空时自动回退到讲解文案 script（UI 提示"默认同步讲解文案"）
       if (options.burnSubtitle && slide.subtitleConfig?.enabled) {
@@ -906,6 +1039,53 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     debugLogMain(`export:video: 成功, 文件=${outputFile}`)
 
     const fileSize = fs.existsSync(outputFile) ? fs.statSync(outputFile).size : 0
+
+    // === 写入"我的作品"记录（任何一步失败都不影响导出结果） ===
+    try {
+      const projectName = String((project as { name?: string })?.name || '')
+      const workId = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      // 缩略图：ffmpeg 抽取视频首帧，存 userData/works/<id>.jpg
+      let thumbPath: string | null = null
+      try {
+        const worksDir = path.join(app.getPath('userData'), 'works')
+        await fs.promises.mkdir(worksDir, { recursive: true })
+        const thumbFile = path.join(worksDir, `${workId}.jpg`)
+        const { ffmpeg: ffThumb } = await resolveFfPaths()
+        await new Promise<void>((resolve, reject) => {
+          execFile(ffThumb, [
+            '-y', '-ss', '0', '-i', outputFile, '-frames:v', '1',
+            '-vf', 'scale=480:-2', thumbFile
+          ], { timeout: 20000 }, (err) => (err ? reject(err) : resolve()))
+        })
+        thumbPath = fs.existsSync(thumbFile) ? thumbFile : null
+      } catch (e) {
+        debugLogMain(`export:video: 缩略图生成失败（忽略）: ${(e as Error).message}`)
+      }
+      // 时长：ffprobe 读容器时长
+      let duration = 0
+      try {
+        const { ffprobe } = await resolveFfPaths()
+        duration = await getAudioDuration(ffprobe, outputFile)
+      } catch (e) {
+        debugLogMain(`export:video: 时长探测失败（忽略）: ${(e as Error).message}`)
+      }
+      workRepo.insert({
+        id: workId,
+        projectId,
+        projectName,
+        filePath: outputFile,
+        fileName: options.fileName,
+        fileSize,
+        duration,
+        resolution: options.resolution,
+        thumbPath,
+        exportedAt: Date.now(),
+      })
+      debugLogMain(`export:video: 已写入作品记录 id=${workId}, thumb=${thumbPath ? '有' : '无'}, duration=${duration}`)
+    } catch (e) {
+      debugLogMain(`export:video: 作品记录写入失败（不影响导出）: ${(e as Error).message}`)
+    }
+
     return { success: true, filePath: outputFile, fileSize }
   } catch (err) {
     debugLogMain(`export:video: 失败, 错误=${(err as Error).message}`)

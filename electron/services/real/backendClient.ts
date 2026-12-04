@@ -66,6 +66,7 @@ export interface TtsConfig {
   refAudioPath?: string
   refText?: string
   language?: string
+  instructions?: string
 }
 
 export interface LlmConfig {
@@ -206,6 +207,7 @@ export async function ttsGenerate(
         ref_audio_path: tts.refAudioPath || null,
         ref_text: tts.refText || '',
         language: tts.language || 'zh',
+        instructions: tts.instructions || null,
       }),
       signal: controller.signal,
     })

@@ -69,6 +69,7 @@ class TtsRequest(BaseModel):
     ref_audio_path: Optional[str] = None
     ref_text: str = ""
     language: str = "zh"
+    instructions: Optional[str] = None  # 声音设计关键词（与参考音频二选一）
 
 
 class LlmRewriteRequest(BaseModel):
@@ -87,6 +88,7 @@ class ExportRequest(BaseModel):
     ref_audio_path: Optional[str] = None
     ref_text: str = ""
     language: str = "zh"
+    instructions: Optional[str] = None  # 声音设计关键词（与参考音频二选一）
     resolution: str = "1920:1080"
     bgm_path: Optional[str] = None
     bgm_volume: float = 0.10
@@ -172,6 +174,7 @@ async def api_tts_single(req: TtsRequest):
             ref_audio_path=req.ref_audio_path,
             ref_text=req.ref_text,
             language=req.language,
+            instructions=req.instructions,
         )
         return result
     except Exception as e:
@@ -232,6 +235,7 @@ async def _run_export(task_id: str, req: ExportRequest):
             ref_audio_path=req.ref_audio_path,
             ref_text=req.ref_text,
             language=req.language,
+            instructions=req.instructions,
             resolution=req.resolution,
             bgm_path=req.bgm_path,
             bgm_volume=req.bgm_volume,

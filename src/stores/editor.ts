@@ -153,8 +153,8 @@ export const useEditorStore = defineStore('editor', () => {
     const voiceConfig = JSON.parse(JSON.stringify(slide.voiceConfig)) as VoiceConfig
     const voiceStore = useVoiceStore()
     const voice = voiceStore.list.find((v) => v.id === voiceConfig.voiceId)
-    // 不传 refText：让 OmniVoice 自动用 ASR 转写参考音频内容
-    const result = await ttsService.generate(slide.script, voiceConfig, voice?.refAudioPath)
+    // 传 refText：便携版 TTS 服务克隆必填逐字稿（服务端无 ASR 自动转写）
+    const result = await ttsService.generate(slide.script, voiceConfig, voice?.refAudioPath, voice?.refText)
     slide.audioUrl = result.audioUrl
     slide.audioDuration = result.duration
     slide.status = 'done'

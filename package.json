@@ -10,15 +10,19 @@
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
     "build:backend": "cd ppt-video-backend && build.bat",
-    "build:win": "npm run build && npm run build:backend && electron-builder --win --x64"
+    "build:win": "npm run build && npm run build:backend && electron-builder --win --x64",
+    "postinstall": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
+    "better-sqlite3": "12.4.1",
+    "electron-updater": "^6.8.11",
     "lucide-vue-next": "^0.469.0",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
     "@types/node": "^22.10.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "electron": "^33.4.11",
@@ -39,6 +43,15 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "http://127.0.0.1:18000/updates"
+      }
+    ],
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**"
     ],
     "extraResources": [
       {
@@ -67,10 +80,11 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "PPT视频助手"
+      "shortcutName": "PPT视频助手",
+      "artifactName": "ppt-video-setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-portable.exe"
+      "artifactName": "ppt-video-assistant-${version}-portable.exe"
     }
   }
 }
