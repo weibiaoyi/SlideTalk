@@ -15,9 +15,50 @@ const projectStore = useProjectStore()
 const toast = useToast()
 
 const showNewProject = ref(false)
+const newProjModal = ref<InstanceType<typeof NewProjectModal> | null>(null)
 const renameTarget = ref<{ id: string; name: string } | null>(null)
 const renameValue = ref('')
 const deleteTarget = ref<{ id: string; name: string } | null>(null)
+
+// ---- 拖拽 PPT 导入 ----
+const SUPPORTED_EXTS = ['.ppt', '.pptx', '.pdf']
+const dragDepth = ref(0)
+
+function isFileDrag(e: DragEvent): boolean {
+  return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')
+}
+
+function onDragEnter(e: DragEvent) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  dragDepth.value++
+}
+
+function onDragOver(e: DragEvent) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave() {
+  if (dragDepth.value > 0) dragDepth.value--
+}
+
+function onDrop(e: DragEvent) {
+  if (!isFileDrag(e)) return
+  e.preventDefault()
+  dragDepth.value = 0
+  const file = e.dataTransfer?.files?.[0]
+  if (!file) return
+  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+  if (!SUPPORTED_EXTS.includes(ext)) {
+    toast.error('仅支持拖入 .ppt / .pptx / .pdf 文件')
+    return
+  }
+  const path = window.api.system.getPathForFile(file)
+  window.api.debug.log(`[home] 拖拽导入文件: ${path}`)
+  newProjModal.value?.startWithFile(path)
+}
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -79,7 +120,21 @@ async function openProjectFolder() {
 </script>
 
 <template>
-  <div class="home-wrap">
+  <div
+    class="home-wrap"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
+    <!-- 拖拽导入覆盖层 -->
+    <div v-if="dragDepth > 0" class="drop-overlay">
+      <div class="drop-card">
+        <FileText :size="36" color="var(--primary-2)" />
+        <div class="drop-title">松开鼠标，导入 PPT</div>
+        <div class="drop-hint">支持 .ppt / .pptx / .pdf 格式</div>
+      </div>
+    </div>
     <div class="home-header">
       <div class="home-greeting">
         <h1>{{ greeting }}，Teacher Li 👋</h1>
@@ -166,7 +221,7 @@ async function openProjectFolder() {
     </div>
 
     <!-- 新建项目弹窗 -->
-    <NewProjectModal v-model="showNewProject" />
+    <NewProjectModal ref="newProjModal" v-model="showNewProject" />
 
     <!-- 重命名弹窗 -->
     <BaseModal
@@ -217,6 +272,37 @@ async function openProjectFolder() {
   margin: 0 auto;
   height: 100%;
   overflow-y: auto;
+}
+/* 拖拽导入覆盖层：pointer-events none 让 drag 事件继续落在底层容器上 */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg-2) 75%, transparent);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 56px;
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+.drop-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.drop-hint {
+  font-size: 12px;
+  color: var(--text-3);
 }
 .home-header {
   display: flex;

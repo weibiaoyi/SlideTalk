@@ -1,7 +1,7 @@
 import { app, BrowserWindow, nativeTheme, ipcMain, dialog, shell, protocol, net } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import { execFile } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { generateSeedProjects } from './services/mock/seedData'
 import { initDb, projectRepo, voiceRepo, musicRepo, settingRepo, workRepo } from './db'
@@ -114,6 +114,17 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
+
+  // 阻止拖拽文件进窗口时导航到 file://（默认行为会导致页面白屏）
+  // 仅放行 vite dev server 自身页面，其余导航一律拦截
+  const appUrl = process.env['ELECTRON_RENDERER_URL'] || ''
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!appUrl || !url.startsWith(appUrl)) {
+      event.preventDefault()
+      debugLogMain(`[createWindow] 已阻止页面导航: ${url}`)
+    }
+  })
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 }
 
 app.whenReady().then(async () => {
@@ -563,6 +574,38 @@ const RESOLUTION_MAP: Record<string, string> = {
   '4k': '3840:2160',
 }
 
+// ---------------------------------------------------------------- 动画保真导出（PowerPoint COM）
+// 环境能力检测结果缓存（注册表探测，不启动 PowerPoint 进程）
+let powerPointAvailable: boolean | null = null
+function detectPowerPoint(): boolean {
+  if (powerPointAvailable !== null) return powerPointAvailable
+  try {
+    const r = spawnSync('reg', ['query', 'HKLM\\SOFTWARE\\Classes\\PowerPoint.Application'], { windowsHide: true })
+    powerPointAvailable = r.status === 0
+  } catch {
+    powerPointAvailable = false
+  }
+  return powerPointAvailable
+}
+
+// 动画导出脚本（dev：后端 venv python + anim_export.py；打包形态待后端 exe 分发方案落地后启用）
+function resolveAnimExportCommand(): { python: string; script: string; cwd: string } | null {
+  if (app.isPackaged) return null
+  const backendDir = path.join(app.getAppPath(), 'ppt-video-backend')
+  const pythonExe = path.join(backendDir, '.venv', 'Scripts', 'python.exe')
+  const script = path.join(backendDir, 'anim_export.py')
+  if (fs.existsSync(pythonExe) && fs.existsSync(script)) {
+    return { python: pythonExe, script, cwd: backendDir }
+  }
+  debugLogMain(`[anim] 动画导出依赖缺失: python=${fs.existsSync(pythonExe)}, script=${fs.existsSync(script)}`)
+  return null
+}
+
+ipcMain.handle('export:checkPowerPoint', () => {
+  const cmd = resolveAnimExportCommand()
+  return { powerPoint: detectPowerPoint(), script: !!cmd }
+})
+
 function debugLogMain(msg: string): void {
   try {
     const line = `[${new Date().toISOString()}] [main] ${msg}\n`
@@ -816,6 +859,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
   try {
     // 从 SQLite 加载 project
     const project = projectRepo.get(projectId) as {
+      sourceFile?: string
       slides: {
         audioUrl?: string
         thumbPath: string
@@ -829,11 +873,13 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
 
     const options = opts as {
       resolution: string
+      fps?: number
       outputPath: string
       fileName: string
       burnSubtitle?: boolean
       bgmFilePath?: string
       bgmVolume?: number
+      keepAnimation?: boolean
     }
 
     if (!options || !options.outputPath || !options.fileName) {
@@ -871,9 +917,10 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     const { ffmpeg } = await resolveFfPaths()
     if (!ffmpeg) throw new Error('未找到 ffmpeg，无法导出视频')
 
-    // 发送进度到渲染进程
-    const sendProgress = (phase: string, progress: number, message: string) => {
-      win.webContents.send('export:progress', { projectId, phase, progress, message })
+    // 发送进度到渲染进程（step/index/total 供 UI 步骤清单展示：step=当前步骤，index/total=步骤内 x/y）
+    const sendProgress = (phase: string, progress: number, message: string,
+                          step?: string, index?: number, total?: number) => {
+      win.webContents.send('export:progress', { projectId, phase, progress, message, step, index, total })
     }
 
     // 工具函数：执行 ffmpeg
@@ -908,7 +955,8 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       for (let j = 0; j < needTtsIndices.length; j++) {
         const idx = needTtsIndices[j]
         const slide = slides[idx]
-        sendProgress('voice', (j + 1) / needTtsIndices.length, `正在合成语音 ${j + 1}/${needTtsIndices.length}（第 ${idx + 1} 页）`)
+        sendProgress('voice', (j + 1) / needTtsIndices.length, `正在合成语音 ${j + 1}/${needTtsIndices.length}（第 ${idx + 1} 页）`,
+          'voice', j + 1, needTtsIndices.length)
         try {
           // 根据每页 voiceConfig.voiceId 解析：系统音色→声音设计关键词；自定义音色→参考音频+逐字稿
           const voiceId = slide.voiceConfig?.voiceId
@@ -930,10 +978,147 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       }
     }
 
+    // === 阶段 2: 视频合成管线分叉（动画保真 / 静态页面二选一） ===
+    // 动画模式条件：用户开启 + 本机有 PowerPoint + 导出脚本就绪 + 源 PPTX 仍在磁盘
+    const animCmd = resolveAnimExportCommand()
+    const sourceFile = project.sourceFile || ''
+    const useAnim = !!(options.keepAnimation && animCmd && detectPowerPoint()
+      && sourceFile && /\.pptx?$/i.test(sourceFile) && fs.existsSync(sourceFile))
+    if (useAnim && animCmd) {
+      debugLogMain(`export:video: 走动画保真管线（PowerPoint COM）: ${sourceFile}`)
+      sendProgress('frame', 0.05, '动画模式：正在准备逐页音频', 'probe', 0, total)
+
+      // 1. 下载每页音频到临时目录（失败页交由脚本用 durations 生成静音）
+      const audioFiles: string[] = []
+      for (let i = 0; i < total; i++) {
+        const audioPath = path.join(tmpDir, `audio_${i}.wav`)
+        const audioUrl = slides[i].audioUrl
+        let ok = false
+        if (audioUrl) {
+          try {
+            const resp = await fetch(audioUrl)
+            if (resp.ok) {
+              await fs.promises.writeFile(audioPath, Buffer.from(await resp.arrayBuffer()))
+              ok = true
+            }
+          } catch { /* 下载失败走静音 */ }
+        }
+        audioFiles.push(ok ? audioPath : '')
+      }
+
+      // 2. manifest：路径含中文也安全（JSON 文件内容，不走命令行参数）
+      const { ffprobe } = await resolveFfPaths()
+      const resMap: Record<string, number> = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
+      const manifestPath = path.join(tmpDir, 'anim_manifest.json')
+      await fs.promises.writeFile(manifestPath, JSON.stringify({
+        pptx: sourceFile,
+        audios: audioFiles,
+        durations: slides.map((s) => s.audioDuration || 3),
+        output: outputFile,
+        ffmpeg,
+        ffprobe,
+        resolution: resMap[options.resolution] || 1080,
+        fps: options.fps || 30,
+      }), 'utf8')
+
+      // 3. spawn python 脚本（PowerPoint COM 渲染），进度经 stdout JSON 行回传
+      let animSlideDurations: number[] | null = null
+      const animError = await new Promise<string | null>((resolve, reject) => {
+        const child = spawn(animCmd.python, [animCmd.script, manifestPath], {
+          cwd: animCmd.cwd, windowsHide: true,
+          // 强制子进程 stdio 用 UTF-8（脚本 emit 已 ensure_ascii，此配置主要让 traceback 等 stderr 不乱码）
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        })
+        let pending = ''
+        let lastErr: string | null = null
+        const onLine = (line: string) => {
+          if (!line.trim()) return
+          try {
+            const evt = JSON.parse(line) as { type?: string; phase?: string; progress?: number; message?: string; slide_durations?: number[]; step?: string; index?: number; total?: number }
+            if (evt.type === 'progress') {
+              sendProgress(evt.phase || 'frame', evt.progress ?? 0, evt.message || '',
+                evt.step, evt.index, evt.total)
+            } else if (evt.type === 'done') {
+              // 逐页实测屏幕时长（含动画链溢出/补静音），字幕偏移必须用它而非音频时长
+              if (Array.isArray(evt.slide_durations) && evt.slide_durations.length === total) {
+                animSlideDurations = evt.slide_durations
+              }
+              debugLogMain(`[anim] done: slide_durations=${JSON.stringify(evt.slide_durations)}`)
+              sendProgress('mix', 0.9, '动画视频合成完成', 'mix')
+            } else if (evt.type === 'error') {
+              lastErr = String(evt.message || '动画导出失败')
+            }
+          } catch { /* 脚本 traceback 等非 JSON 行，靠退出码兜底 */ }
+        }
+        child.stdout.on('data', (chunk: Buffer) => {
+          pending += chunk.toString('utf8')
+          const lines = pending.split('\n')
+          pending = lines.pop() || ''
+          lines.forEach(onLine)
+        })
+        child.stderr.on('data', (chunk: Buffer) => {
+          debugLogMain(`[anim] stderr: ${chunk.toString('utf8').trim().substring(0, 500)}`)
+        })
+        child.on('error', (e) => reject(e))
+        child.on('close', (code) => resolve(code === 0 ? lastErr : (lastErr || `动画导出进程退出码 ${code}`)))
+      })
+      if (animError) throw new Error(animError)
+
+      // 4. 后处理：全片字幕烧录（按每页时长累积偏移）+ 试用版水印，一次重编码
+      const vfParts: string[] = []
+      if (options.burnSubtitle) {
+        const fmtSrt = (sec: number) => {
+          const h = Math.floor(sec / 3600)
+          const mnt = Math.floor((sec % 3600) / 60)
+          const s = Math.floor(sec % 60)
+          const ms = Math.round((sec % 1) * 1000)
+          return `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
+        }
+        const entries: string[] = []
+        let acc = 0
+        slides.forEach((slide, i) => {
+          // 动画管线：用脚本回传的逐页实测屏幕时长做偏移（动画超时页配音后补了静音）
+          const dur = (animSlideDurations && animSlideDurations[i] != null)
+            ? animSlideDurations[i]
+            : (slide.audioDuration || 3)
+          const text = (slide.subtitleConfig?.enabled
+            ? (slide.subtitleConfig.content?.trim() || slide.script?.trim() || '')
+            : '').trim()
+          if (text) {
+            let body = text
+            if (body.length > 84) body = body.substring(0, 42) + '\n' + body.substring(42, 84)
+            entries.push(`${entries.length + 1}\n${fmtSrt(acc)} --> ${fmtSrt(acc + dur)}\n${body}\n`)
+          }
+          acc += dur
+        })
+        if (entries.length > 0) {
+          const srtPath = path.join(tmpDir, 'anim_full.srt')
+          await fs.promises.writeFile(srtPath, entries.join('\n'), 'utf8')
+          vfParts.push(`subtitles='${srtPath.replace(/\\/g, '/').replace(/:/g, '\\:')}'`)
+        }
+      }
+      if (trialFontFile) {
+        const outHeight = resMap[options.resolution] || 1080
+        const fontSize = Math.round(outHeight / 22)
+        const escapedFont = trialFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
+        vfParts.push(`drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
+      }
+      if (vfParts.length > 0) {
+        sendProgress('mix', 0.92, '正在烧录字幕/水印', 'subtitle')
+        const postFile = path.join(tmpDir, 'anim_post.mp4')
+        await runFf(['-y', '-i', outputFile, '-vf', vfParts.join(','),
+          '-c:v', 'libx264', '-crf', '20', '-preset', 'medium',
+          '-c:a', 'copy', '-pix_fmt', 'yuv420p', postFile])
+        await fs.promises.copyFile(postFile, outputFile)
+      }
+      debugLogMain(`export:video: 动画管线完成: ${outputFile}`)
+    }
+
+    if (!useAnim) {
     // === 阶段 2: 视频片段合成（图片 + 音频 → mp4） ===
     for (let i = 0; i < total; i++) {
       const slide = slides[i]
-      sendProgress('frame', (i + 1) / total, `正在合成视频片段 ${i + 1}/${total}`)
+      sendProgress('frame', (i + 1) / total, `正在合成视频片段 ${i + 1}/${total}`, 'render', i + 1, total)
 
       // 1. 保存缩略图（data URL → jpg 文件）
       const imgPath = path.join(tmpDir, `frame_${i}.jpg`)
@@ -1006,15 +1191,16 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     }
 
     // === 阶段 3: 合并所有片段 ===
-    sendProgress('mix', 0.5, '正在合并视频片段')
+    sendProgress('mix', 0.5, '正在合并视频片段', 'mix')
     const listFile = path.join(tmpDir, 'list.txt')
     const listContent = segments.map((s) => `file '${s.replace(/\\/g, '/')}'`).join('\n')
     await fs.promises.writeFile(listFile, listContent, 'utf8')
     await runFf(['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', outputFile])
+    } // end 静态管线
 
-    // === 阶段 4: BGM 混音（可选） ===
+    // === 阶段 4: BGM 混音（可选，动画/静态两管线共用） ===
     if (options.bgmFilePath && fs.existsSync(options.bgmFilePath)) {
-      sendProgress('mix', 0.8, '正在混入背景音乐')
+      sendProgress('mix', 0.8, '正在混入背景音乐', 'bgm')
       const mixedFile = path.join(tmpDir, 'mixed.mp4')
       // 固定参数：人声音量 ×1.5，BGM 音量 ×0.10（或用户指定），normalize=0
       const bgmVol = options.bgmVolume ?? 0.10
@@ -1035,7 +1221,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       debugLogMain(`export:video: BGM 混音完成, bgmFilePath=${options.bgmFilePath}, bgmVol=${bgmVol}`)
     }
 
-    sendProgress('output', 1.0, '导出完成')
+    sendProgress('output', 1.0, '导出完成', 'output')
     debugLogMain(`export:video: 成功, 文件=${outputFile}`)
 
     const fileSize = fs.existsSync(outputFile) ? fs.statSync(outputFile).size : 0

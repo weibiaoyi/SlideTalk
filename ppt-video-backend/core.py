@@ -178,9 +178,9 @@ async def _ppt_to_pdf_via_libreoffice(ppt_path: str, out_dir: str) -> str:
     ]
     try:
         await run_cmd(cmd)
-    except RuntimeError:
-        # soffice 即使 returncode 非 0 也可能已生成 PDF，继续检查文件
-        pass
+    except RuntimeError as e:
+        # soffice 即使 returncode 非 0 也可能已生成 PDF，继续检查文件；但失败原因必须记入日志
+        logger.warning(f"LibreOffice 转换命令失败（继续检查是否已生成 PDF）: {e}")
 
     return _find_generated_pdf(ppt_path, out_dir)
 
@@ -215,6 +215,10 @@ def _ppt_to_pdf_via_com(progid: str, ppt_path: str, out_dir: str) -> str:
 
     if not _HAS_COMTYPES:
         raise RuntimeError("comtypes 未安装，无法调用 COM")
+
+    # 本函数经 run_in_executor 运行在线程池工作线程，COM 必须在每个线程显式初始化
+    # （comtypes 仅在 import 时对主线程自动初始化），否则报 WinError -2147221008 尚未调用 CoInitialize
+    comtypes.CoInitialize()
 
     app = None
     presentation = None

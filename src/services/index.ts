@@ -35,7 +35,10 @@ export const exportService = {
     window.api.exportVideo.start(projectId, opts) as Promise<ExportResult>,
   cancel: (projectId: string): Promise<boolean> => window.api.exportVideo.cancel(projectId),
   onProgress: (cb: (e: ExportProgress) => void): (() => void) =>
-    window.api.exportVideo.onProgress(cb)
+    window.api.exportVideo.onProgress(cb),
+  /** 动画保真导出环境检测：本机是否装有 PowerPoint、后端脚本是否就绪 */
+  checkPowerPoint: (): Promise<{ powerPoint: boolean; script: boolean }> =>
+    window.api.exportVideo.checkPowerPoint()
 }
 
 export const worksService = {

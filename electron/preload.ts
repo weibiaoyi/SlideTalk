@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 const api = {
   // 窗口控制
@@ -19,7 +19,9 @@ const api = {
     openExternal: (url: string) => ipcRenderer.invoke('system:openExternal', url),
     openPath: (p: string) => ipcRenderer.invoke('system:openPath', p),
     pickFile: (filters?: Electron.FileFilter[]) => ipcRenderer.invoke('system:pickFile', filters),
-    pickDirectory: () => ipcRenderer.invoke('system:pickDirectory')
+    pickDirectory: () => ipcRenderer.invoke('system:pickDirectory'),
+    // 拖拽导入：Electron 32+ 已移除 File.path，取本地文件路径必须走 webUtils
+    getPathForFile: (file: File) => webUtils.getPathForFile(file)
   },
   // Python 后端
   backend: {
@@ -64,8 +66,10 @@ const api = {
   exportVideo: {
     start: (projectId: string, opts: unknown) => ipcRenderer.invoke('export:video', projectId, opts),
     cancel: (projectId: string) => ipcRenderer.invoke('export:cancel', projectId),
-    onProgress: (cb: (e: { projectId: string; phase: string; progress: number; message: string }) => void) => {
-      const handler = (_e: unknown, data: { projectId: string; phase: string; progress: number; message: string }) => cb(data)
+    checkPowerPoint: (): Promise<{ powerPoint: boolean; script: boolean }> =>
+      ipcRenderer.invoke('export:checkPowerPoint'),
+    onProgress: (cb: (e: { projectId: string; phase: string; progress: number; message: string; step?: string; index?: number; total?: number }) => void) => {
+      const handler = (_e: unknown, data: { projectId: string; phase: string; progress: number; message: string; step?: string; index?: number; total?: number }) => cb(data)
       ipcRenderer.on('export:progress', handler)
       return () => ipcRenderer.removeListener('export:progress', handler)
     }

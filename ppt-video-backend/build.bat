@@ -11,7 +11,12 @@ echo [1/3] Checking virtual environment...
 if not exist ".venv\Scripts\python.exe" (
     echo [ERROR] .venv not found. Please run first:
     echo   uv venv --python 3.11 .venv
-    echo   .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
+    echo   uv pip install --python .venv\Scripts\python.exe -r requirements.txt pyinstaller
+    exit /b 1
+)
+if not exist ".venv\Scripts\pyinstaller.exe" (
+    echo [ERROR] pyinstaller not found. Please run:
+    echo   uv pip install --python .venv\Scripts\python.exe -r requirements.txt pyinstaller
     exit /b 1
 )
 

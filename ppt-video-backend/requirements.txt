@@ -8,3 +8,8 @@ httpx>=0.27.0
 pydantic>=2.0.0
 # Windows 下通过 COM 调 PowerPoint/WPS 把 PPT 转 PDF（非 Windows 平台自动跳过）
 comtypes>=1.4.0; sys_platform == "win32"
+# 动画导出 L2 词级卡点：faster-whisper 转录配音拿字级时间戳（缺失时自动回退均分卡点）
+faster-whisper>=1.0.0
+opencc-python-reimplemented>=0.1.7
+# 动画导出 anim_export.py 走 PowerPoint COM 渲染（win32com.client）
+pywin32>=306

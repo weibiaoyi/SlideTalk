@@ -119,6 +119,8 @@ export interface ExportOptions {
   audioChannel: 'mono' | 'stereo'
   bgmFilePath?: string
   bgmVolume?: number
+  /** 动画保真导出：用 PowerPoint COM 渲染，保留 PPT 原生动画（仅本机装有 PowerPoint 时生效） */
+  keepAnimation?: boolean
 }
 
 export interface ExportProgress {
@@ -126,6 +128,10 @@ export interface ExportProgress {
   phase: 'voice' | 'frame' | 'mix' | 'output'
   progress: number
   message: string
+  /** 步骤清单定位（UI 分步展示当前在干什么）；index/total 为步骤内进度 x/y */
+  step?: 'voice' | 'probe' | 'render' | 'mix' | 'subtitle' | 'bgm' | 'output'
+  index?: number
+  total?: number
 }
 
 export interface ExportResult {

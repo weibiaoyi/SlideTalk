@@ -13,7 +13,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useMusicStore } from '@/stores/music'
 import { useLicenseStore } from '@/stores/license'
 import { useToast } from '@/composables/useToast'
-import { systemService } from '@/services'
+import { systemService, exportService } from '@/services'
 
 const props = defineProps<{ modelValue: boolean; projectId: string; projectName: string }>()
 const emit = defineEmits<{ 'update:modelValue': [v: boolean]; confirm: [opts: ExportOptions] }>()
@@ -26,10 +26,20 @@ const toast = useToast()
 const showAdvanced = ref(false)
 // BGM 试听
 const previewSrc = ref('')
+// 动画保真导出环境（本机 PowerPoint + 后端脚本）
+const animAvailable = ref(false)
 
-// 进入时加载音乐库（用于 BGM 选择）
-onMounted(() => {
+// 进入时加载音乐库（用于 BGM 选择）+ 动画导出环境检测
+onMounted(async () => {
   musicStore.load()
+  try {
+    const r = await exportService.checkPowerPoint()
+    animAvailable.value = !!(r.powerPoint && r.script)
+    if (!animAvailable.value) form.keepAnimation = false
+  } catch {
+    animAvailable.value = false
+    form.keepAnimation = false
+  }
 })
 
 const formatOptions = [
@@ -79,6 +89,8 @@ const form = reactive({
   outputPath: settingsStore.defaultExportPath || '',
   fileName: props.projectName + '-export',
   burnSubtitle: true,
+  // 动画保真导出（PowerPoint COM 渲染，保留 PPT 原生动画）
+  keepAnimation: true,
   coverMode: 'first' as ExportOptions['coverMode'],
   audioBitrate: 192,
   audioChannel: 'stereo' as ExportOptions['audioChannel'],
@@ -132,6 +144,10 @@ function buildOptions(): ExportOptions {
     coverMode: form.coverMode,
     audioBitrate: form.audioBitrate,
     audioChannel: form.audioChannel
+  }
+  // 动画保真导出：环境可用且用户开启时才传
+  if (form.keepAnimation && animAvailable.value) {
+    opts.keepAnimation = true
   }
   // BGM 混音参数：启用且选择了音乐时才传递
   if (form.bgmEnabled && form.bgmMusicId) {
@@ -269,6 +285,11 @@ watch(() => form.bgmEnabled, (v) => {
           <div class="form-item">
             <label>音频声道</label>
             <BaseSelect v-model="form.audioChannel" :options="audioChannelOptions" size="sm" />
+          </div>
+          <div class="form-item full">
+            <label>保留 PPT 动画 <span class="hint">（需本机 PowerPoint，渲染耗时较长）</span></label>
+            <BaseSwitch v-model="form.keepAnimation" :disabled="!animAvailable" />
+            <span v-if="!animAvailable" class="hint">未检测到本机 PowerPoint 或导出组件缺失，将使用静态页面导出</span>
           </div>
         </div>
       </div>

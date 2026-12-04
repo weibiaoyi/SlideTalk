@@ -34,6 +34,17 @@ async function pickFile() {
   await startParse()
 }
 
+// 供拖拽导入调用：直接以指定文件路径开始解析
+function startWithFile(path: string) {
+  if (step.value === 'parsing') return
+  filePath.value = path
+  fileName.value = path.split(/[\\/]/).pop() || '未命名.pptx'
+  emit('update:modelValue', true)
+  startParse()
+}
+
+defineExpose({ startWithFile })
+
 async function startParse() {
   step.value = 'parsing'
   parseProgress.value = 0
