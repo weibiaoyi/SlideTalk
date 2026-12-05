@@ -1,4 +1,4 @@
-# SlideTalk - Slide Presentation Speaker
+# SlideTalk (织雀)
 
 > A desktop client that automatically converts PPT presentations into narrated video explanations
 

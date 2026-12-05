@@ -44,7 +44,7 @@ onUnmounted(() => unsubscribe?.())
             <path d="M2 12l10 5 10-5" />
           </svg>
         </div>
-        <span>PPT视频助手</span>
+        <span>织雀</span>
       </div>
     </div>
     <div class="titlebar-center">

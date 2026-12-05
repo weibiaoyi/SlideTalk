@@ -1073,7 +1073,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       const escapedFont = overlayFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
       if (isTrial) {
         const fontSize = Math.round(outHeight / 22)
-        parts.push(`drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
+        parts.push(`drawtext=fontfile='${escapedFont}':text='织雀 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
       }
       if (options.markAiAudio) {
         const fontSize = Math.round(outHeight / 40)
