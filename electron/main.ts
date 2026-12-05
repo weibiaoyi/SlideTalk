@@ -18,6 +18,13 @@ if (process.defaultApp === true) {
   delete process.env.ELECTRON_FORCE_IS_PACKAGED
 }
 
+// Keep existing projects and settings in the original packaged data directory.
+if (app.isPackaged) {
+  const userData = path.join(app.getPath('appData'), '转映')
+  fs.mkdirSync(userData, { recursive: true })
+  app.setPath('userData', userData)
+}
+
 // ============ works:// 私有协议（"我的作品"视频/缩略图播放） ============
 // 渲染进程通过 works://video/<id> 播放视频、works://thumb/<id> 显示缩略图；
 // 协议处理器只允许访问 exports 表中登记过的文件，避免任意本地文件读取。
@@ -1073,7 +1080,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       const escapedFont = overlayFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
       if (isTrial) {
         const fontSize = Math.round(outHeight / 22)
-        parts.push(`drawtext=fontfile='${escapedFont}':text='织雀 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
+        parts.push(`drawtext=fontfile='${escapedFont}':text='转映 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
       }
       if (options.markAiAudio) {
         const fontSize = Math.round(outHeight / 40)

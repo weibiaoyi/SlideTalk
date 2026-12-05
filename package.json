@@ -1,7 +1,7 @@
 {
   "name": "ppt-video-assistant",
   "version": "1.0.1",
-  "description": "织雀 · PPT 讲解视频制作工具",
+  "description": "转映 · PPT 讲解视频制作工具",
   "author": "魏彪毅 <18210493942@163.com>",
   "license": "MIT",
   "main": "dist-electron/main.js",
@@ -36,7 +36,7 @@
   },
   "build": {
     "appId": "com.pptvideo.assistant",
-    "productName": "织雀",
+    "productName": "转映",
     "directories": {
       "output": "release",
       "buildResources": "resources"
@@ -81,7 +81,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "织雀",
+      "shortcutName": "转映",
       "artifactName": "ppt-video-setup-${version}.exe"
     },
     "portable": {

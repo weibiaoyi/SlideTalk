@@ -1,4 +1,4 @@
-# 织雀（SlideTalk）
+# 转映（SlideTalk）
 
 > 将 PPT 自动转换为有声视频讲解的桌面客户端
 

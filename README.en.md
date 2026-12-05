@@ -1,4 +1,4 @@
-# SlideTalk (织雀)
+# SlideTalk (转映)
 
 > A desktop client that automatically converts PPT presentations into narrated video explanations
 

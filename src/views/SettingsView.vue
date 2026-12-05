@@ -556,7 +556,7 @@ onUnmounted(() => {
             <Monitor :size="36" />
           </div>
           <div class="about-info">
-            <h4>织雀</h4>
+            <h4>转映</h4>
             <p class="version">v{{ updateInfo?.currentVersion || '1.0.0' }}</p>
             <p class="desc">将 PPT 自动转换为视频讲解，支持文案编辑、AI 改写、语音合成、字幕、背景音乐</p>
           </div>
