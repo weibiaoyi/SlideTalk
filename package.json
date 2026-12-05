@@ -1,6 +1,6 @@
 {
   "name": "ppt-video-assistant",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "织雀 · PPT 讲解视频制作工具",
   "author": "魏彪毅 <18210493942@163.com>",
   "license": "MIT",
@@ -11,7 +11,7 @@
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
     "build:backend": "cd ppt-video-backend && build.bat",
-    "build:win": "npm run build && npm run build:backend && electron-builder --win --x64",
+    "build:win": "npm run build && npm run build:backend && electron-builder --win --x64 && node scripts/set-windows-update-url.cjs",
     "postinstall": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
@@ -48,7 +48,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "http://127.0.0.1:18000/updates"
+        "url": "https://www.itptg.com/updates"
       }
     ],
     "asarUnpack": [

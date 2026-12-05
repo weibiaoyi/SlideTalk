@@ -19,7 +19,7 @@ import { settingRepo } from '../db'
 // ============ 常量 ============
 
 /** License 服务默认地址（开发环境本地；上线后改为生产地址） */
-const DEFAULT_SERVER = 'http://127.0.0.1:18000'
+const DEFAULT_SERVER = 'https://www.itptg.com'
 
 /**
  * Ed25519 验签公钥（raw 32 字节 base64），与 license-server 密钥对配套。
@@ -150,7 +150,7 @@ function verifyStored(stored: StoredLicense, machineCode: string): string | null
 
 // ============ 本地存储 ============
 
-function getServerUrl(): string {
+export function getServerUrl(): string {
   const v = settingRepo.get(KEY_SERVER_URL)
   return (typeof v === 'string' && v) ? v : DEFAULT_SERVER
 }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
-import { Home, Mic, Music, Clapperboard, Settings, KeyRound, BadgeCheck } from 'lucide-vue-next'
+import { Home, Mic, Music, Clapperboard, Settings, KeyRound, BadgeCheck, MessageSquare, Sparkles } from 'lucide-vue-next'
 import { useLicenseStore } from '@/stores/license'
+import { systemService } from '@/services'
 
 const license = useLicenseStore()
 
@@ -11,6 +12,14 @@ const navItems = [
   { to: '/music', label: '音乐库', icon: Music },
   { to: '/works', label: '我的作品', icon: Clapperboard }
 ]
+
+function onFeedback() {
+  systemService.openExternal('https://www.itptg.com/feedback.html')
+}
+
+function onRecommendTools() {
+  systemService.openExternal('https://www.itptg.com/')
+}
 </script>
 
 <template>
@@ -34,6 +43,16 @@ const navItems = [
       <Settings :size="20" />
       <span>设置</span>
     </RouterLink>
+
+    <button class="nav-item" @click="onFeedback">
+      <MessageSquare :size="20" />
+      <span>意见反馈</span>
+    </button>
+
+    <button class="nav-item" @click="onRecommendTools">
+      <Sparkles :size="20" />
+      <span>推荐好用工具</span>
+    </button>
 
     <!-- 授权入口：试用版高亮提示激活；已激活显示状态 -->
     <button

@@ -8,15 +8,11 @@
  *   - dev（开发模式）：不启用
  *
  * 更新源与激活服务器同机（license-server 的 /updates 静态目录），跟随 licenseServerUrl
- * 设置切换；上线时与 licenseService 的 DEFAULT_SERVER 一起改为生产地址即可。
+ * 设置切换，默认地址由 licenseService 提供。
  */
 import { app, dialog, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
-import { settingRepo } from '../db'
-
-/** 与 licenseService 共用同一服务器设置（licenseServerUrl） */
-const KEY_SERVER_URL = 'licenseServerUrl'
-const DEFAULT_SERVER = 'http://127.0.0.1:18000'
+import { getServerUrl } from './licenseService'
 
 /** 启动后延迟静默检查：避开 Python 后端 / TTS / 激活心跳的启动高峰 */
 const STARTUP_CHECK_DELAY_MS = 10_000
@@ -57,8 +53,7 @@ export function getUpdateMode(): UpdateMode {
 
 /** 激活服务器根地址（跟随 licenseServerUrl 设置） */
 function getServerBase(): string {
-  const server = ((settingRepo.get(KEY_SERVER_URL) as string) || DEFAULT_SERVER).replace(/\/+$/, '')
-  return server
+  return getServerUrl().replace(/\/+$/, '')
 }
 
 /** 更新源地址 = 激活服务器根 + /updates */

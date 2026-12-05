@@ -209,11 +209,16 @@ function onOpenGithub() {
   systemService.openExternal('https://github.com/weibiaoyi/SlideTalk')
 }
 
+function onOpenWebsite() {
+  systemService.openExternal('https://ppt.itptg.com/')
+}
+
 // ============ 关于页信息复制 ============
 const aboutItems = [
   { label: '作者', value: '魏彪毅' },
   { label: '邮箱', value: '18210493942@163.com' },
   { label: '微信', value: 'm743106215' },
+  { label: '官网', value: 'https://ppt.itptg.com/' },
   { label: '技术栈', value: 'Vue 3 · Electron · Vite · TypeScript · Pinia' },
   { label: '许可', value: 'MIT' }
 ]
@@ -599,10 +604,16 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <BaseButton variant="default" size="md" @click="onOpenGithub">
-          <ExternalLink :size="14" />
-          访问 GitHub 仓库
-        </BaseButton>
+        <div class="about-actions">
+          <BaseButton variant="default" size="md" @click="onOpenWebsite">
+            <ExternalLink :size="14" />
+            访问官网
+          </BaseButton>
+          <BaseButton variant="default" size="md" @click="onOpenGithub">
+            <ExternalLink :size="14" />
+            访问 GitHub 仓库
+          </BaseButton>
+        </div>
       </section>
 
       <!-- 高级 -->
@@ -984,6 +995,11 @@ onUnmounted(() => {
 }
 .about-list {
   margin-bottom: 20px;
+}
+.about-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .about-item {
   display: flex;
