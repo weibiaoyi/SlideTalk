@@ -1,3 +1,21 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { Copy, KeyRound, BadgeCheck, ShieldOff } from 'lucide-vue-next'
@@ -22,6 +40,19 @@ function copyMachineCode() {
   })
 }
 
+/** 复制联系方式（微信/邮箱），带 toast 反馈 */
+function copyText(text: string, label: string) {
+  navigator.clipboard.writeText(text).then(() => {
+    toast.success(`已复制${label}`)
+  }).catch(() => {
+    toast.error('复制失败，请手动选择复制')
+  })
+}
+
+function openWebsite() {
+  window.api.system.openExternal('https://ppt.itptg.com/')
+}
+
 async function onActivate() {
   errorMsg.value = ''
   if (!code.value.trim()) {
@@ -31,8 +62,9 @@ async function onActivate() {
   try {
     const ok = await license.activate(code.value)
     if (ok) {
-      toast.success('激活成功，已解锁完整版')
+      // 庆祝页（CelebrationOverlay）接管成功反馈，关掉激活弹窗避免叠层
       code.value = ''
+      license.showModal = false
     } else {
       errorMsg.value = status.value.reason || '激活失败，请检查激活码'
     }
@@ -62,8 +94,8 @@ function fmtDate(s?: string | null): string {
     <!-- 试用版：输入激活码 -->
     <div v-if="isTrial" class="activate-form">
       <div class="trial-tip">
-        <p>当前为<strong>试用版</strong>：导出视频带水印，且最多导出前 5 页。</p>
-        <p>激活后解锁：无限页数导出、无水印、全部音色与后续版本更新。</p>
+        <p><strong>免费版开箱即用</strong>：无限创建项目、生成讲解语音（含免费微软在线语音）。</p>
+        <p>激活后解锁：无水印导出、声音克隆与第三方集成等高级功能。</p>
       </div>
 
       <div class="field">
@@ -87,7 +119,26 @@ function fmtDate(s?: string | null): string {
         <code>{{ status.machineCode }}</code>
         <button class="copy-btn" title="复制" @click="copyMachineCode"><Copy :size="13" /></button>
       </div>
-      <p class="hint">购买激活码请联系客服；换机时可自助解绑或凭机器码联系客服处理。</p>
+
+      <!-- 购买激活码联系方式（醒目展示，与设置-关于一致） -->
+      <div class="contact-card">
+        <div class="contact-title">购买激活码，请联系</div>
+        <div class="contact-item">
+          <span class="ci-label">微信</span>
+          <code class="ci-value">m743106215</code>
+          <button class="copy-btn" title="复制微信" @click="copyText('m743106215', '微信号')"><Copy :size="13" /></button>
+        </div>
+        <div class="contact-item">
+          <span class="ci-label">邮箱</span>
+          <code class="ci-value">18210493942@163.com</code>
+          <button class="copy-btn" title="复制邮箱" @click="copyText('18210493942@163.com', '邮箱')"><Copy :size="13" /></button>
+        </div>
+        <div class="contact-item">
+          <span class="ci-label">官网</span>
+          <span class="ci-link" @click="openWebsite">ppt.itptg.com</span>
+        </div>
+      </div>
+      <p class="hint">换机时可自助解绑或凭机器码联系客服处理。</p>
     </div>
 
     <!-- 已激活：展示授权信息 -->
@@ -190,6 +241,47 @@ function fmtDate(s?: string | null): string {
   transition: var(--transition);
 }
 .copy-btn:hover { color: var(--text-1); background: var(--bg-4); }
+/* 购买激活码联系方式卡片（醒目） */
+.contact-card {
+  background: var(--bg-3);
+  border: 1px solid var(--primary-2);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  margin-top: 14px;
+}
+.contact-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary-2);
+  margin-bottom: 8px;
+}
+.contact-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.ci-label {
+  width: 34px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+.ci-value {
+  background: var(--bg-4);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font-size: 12px;
+  letter-spacing: 0.5px;
+}
+.ci-link {
+  color: var(--primary-2);
+  cursor: pointer;
+  font-size: 12px;
+  text-decoration: underline;
+}
+.ci-link:hover { color: var(--primary); }
 .hint {
   margin-top: 10px;
   font-size: 11px;

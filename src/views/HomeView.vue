@@ -1,7 +1,25 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus, FolderOpen, Search, Grid2x2, List, FileText, Pencil, Trash2 } from 'lucide-vue-next'
+import { Plus, FolderOpen, Search, Grid2x2, List, FileText, Pencil, Trash2, AlertTriangle, ExternalLink } from 'lucide-vue-next'
 import BaseButton from '@/components/common/BaseButton.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
@@ -81,8 +99,26 @@ function isImageCover(cover: string | undefined): boolean {
   return cover.startsWith('data:') || cover.startsWith('http') || cover.startsWith('file://') || cover.startsWith('/')
 }
 
+// ---- Office / WPS / LibreOffice 环境检测提示 ----
+const pptEngineMissing = ref(false)
+
+async function checkPptEngines() {
+  try {
+    const r = await window.api.system.checkPptEngines()
+    pptEngineMissing.value = !r.powerpoint && !r.wps && !r.libreoffice
+    if (pptEngineMissing.value) {
+      window.api.debug.log('[home] 未检测到 Office/WPS/LibreOffice，导入 PPT 前需先安装')
+    }
+  } catch { /* 检测失败不阻塞首页 */ }
+}
+
+function onOpenInstallGuide() {
+  window.api.system.openExternal('https://ppt.itptg.com/')
+}
+
 onMounted(async () => {
   await projectStore.load()
+  checkPptEngines()
 })
 
 function openProject(id: string) {
@@ -150,6 +186,19 @@ async function openProjectFolder() {
           新建项目
         </BaseButton>
       </div>
+    </div>
+
+    <!-- Office / WPS / LibreOffice 缺失提示：导入 PPT 依赖三者其一 -->
+    <div v-if="pptEngineMissing" class="office-warning">
+      <AlertTriangle :size="18" class="ow-icon" />
+      <div class="ow-text">
+        <div class="ow-title">未检测到 Office / WPS / LibreOffice</div>
+        <div class="ow-desc">导入 PPT 需要其中之一。请先安装 Microsoft Office（推荐）或 WPS（免费），也可在 PPT 软件中「另存为 PDF」后直接导入 PDF 文件。</div>
+      </div>
+      <BaseButton variant="default" size="md" @click="onOpenInstallGuide">
+        <ExternalLink :size="14" />
+        安装指引
+      </BaseButton>
     </div>
 
     <!-- 最近访问 -->
@@ -324,6 +373,33 @@ async function openProjectFolder() {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+/* Office/WPS 缺失警告条 */
+.office-warning {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: var(--radius);
+  background: rgba(245, 158, 11, 0.09);
+}
+.ow-icon {
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+.ow-text { flex: 1; }
+.ow-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin-bottom: 3px;
+}
+.ow-desc {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
 }
 .section-title {
   display: flex;

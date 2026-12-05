@@ -10,7 +10,7 @@
 
 ![img.png](resources/img.png)
 
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-green.svg)](package.json)
 [![Electron](https://img.shields.io/badge/Electron-33-blue.svg)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
@@ -372,13 +372,20 @@ For commercial licensing (attribution removal, integration into commercial produ
 
 ## 📄 License
 
-This project is open-sourced under the [MIT License](LICENSE).
+Copyright (C) 2026 WeiBiaoYi (weibiaoyi)
 
-**Notes**:
-- You may use, copy, modify, and distribute this project for free, including commercial use
-- The original copyright notice (Copyright (c) 2026 WeiBiaoYi) and the full MIT license text must be retained when distributing
-- This software is provided "as is", without warranty of any kind. The author is not liable for any damages arising from the use of this software
-- For commercial license exemptions (e.g., removing attribution requirements), contact the author via WeChat `m743106215`
+This project is **dual-licensed**. The source code is open-sourced under the [GNU AGPL-3.0](LICENSE):
+
+**Open Source License (AGPL-3.0)**:
+- You may use, study, and modify this project for free
+- **If you distribute a modified version, you must release all modified source code under AGPL-3.0** and retain the original copyright notice; all derivative versions must remain open source and may not be used commercially in closed-source form
+- Providing this software (or derivatives) as a network service is also subject to the AGPL-3.0 open-source obligations
+
+**Commercial License**:
+- For closed-source commercial use, attribution removal, integration into commercial products, or custom development, please contact the author for a commercial license exemption
+- WeChat: `m743106215` | Email: [18210493942@163.com](mailto:18210493942@163.com)
+
+**Disclaimer**: This software is provided "as is", without warranty of any kind. The author is not liable for any damages arising from the use of this software.
 
 ## 🙏 Acknowledgments
 

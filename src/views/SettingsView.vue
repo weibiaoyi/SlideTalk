@@ -1,3 +1,21 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import {
@@ -9,16 +27,29 @@ import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseSlider from '@/components/common/BaseSlider.vue'
 import BaseSwitch from '@/components/common/BaseSwitch.vue'
+import BaseModal from '@/components/common/BaseModal.vue'
 import CloneConsentModal from '@/components/voice/CloneConsentModal.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useVoiceStore, MS_VOICES } from '@/stores/voice'
+import { useLicenseStore } from '@/stores/license'
 import { useToast } from '@/composables/useToast'
 import { systemService } from '@/services'
 import type { ThemeMode, AppSettings } from '@/types'
 
 const settings = useSettingsStore()
 const voiceStore = useVoiceStore()
+const license = useLicenseStore()
 const toast = useToast()
+
+/** 高级功能（自定义语音/第三方集成）付费墙：未激活时提示开通并展示联系方式 */
+function guardPremium(featureName: string): boolean {
+  if (license.isTrial) {
+    toast.warning(`${featureName}为高级功能，激活后即可使用；购买激活码联系方式见激活窗口`)
+    license.openModal()
+    return false
+  }
+  return true
+}
 
 // 微软引擎默认音色下拉（与音色库 MS_VOICES 共用同一份音色名）
 const msVoiceOptions = MS_VOICES.map((v) => ({
@@ -27,7 +58,11 @@ const msVoiceOptions = MS_VOICES.map((v) => ({
 }))
 
 // 切换 TTS 引擎：写设置 + 同步音色库（显示/隐藏微软音色）
+// OmniVoice 本地引擎（声音克隆）与 Azure 官方（第三方集成）为高级功能，试用版引导激活
 async function onSelectTtsEngine(e: string) {
+  if (e !== 'edge' && !guardPremium(e === 'omnivoice' ? 'OmniVoice 本地引擎（声音克隆）' : 'Azure 官方语音（第三方集成）')) {
+    return
+  }
   await settings.updateSetting('ttsEngine', e as 'omnivoice' | 'edge' | 'azure')
   voiceStore.setEngine(e as 'omnivoice' | 'edge' | 'azure')
   const label = e === 'omnivoice' ? 'OmniVoice 本地引擎' : e === 'edge' ? '微软在线（免费）' : 'Azure 官方'
@@ -103,6 +138,7 @@ function onPortChange(v: string) {
 }
 
 function onTestLlm() {
+  if (!guardPremium('LLM 智能改写（第三方集成）')) return
   if (!settings.llmApiKey) {
     toast.warning('请先填写 API Key')
     return
@@ -134,15 +170,24 @@ async function onTestTts() {
       toast.success('语音合成服务正常')
     }
   } catch (e) {
-    toast.error('语音合成失败: ' + (e as Error).message)
+    if (engine === 'omnivoice') {
+      // OmniVoice 连接失败多为本地服务未启动：弹引导弹窗（领整合包/官网下载），替代原始报错
+      showTtsServiceGuide.value = true
+    } else {
+      toast.error('语音合成失败: ' + (e as Error).message)
+    }
   }
 }
+
+// OmniVoice 测试连接失败引导弹窗（服务未启动时指引用户领取/下载一键整合包）
+const showTtsServiceGuide = ref(false)
 
 // 参考音频（声音克隆）授权确认：选完文件先弹授权确认，同意才写入设置
 const showCloneConsent = ref(false)
 const pendingRefAudio = ref('')
 
 async function onPickRefAudio() {
+  if (!guardPremium('参考音频（声音克隆）')) return
   try {
     const file = await systemService.pickFile([
       { name: '音频文件', extensions: ['wav', 'mp3', 'm4a', 'flac'] }
@@ -196,7 +241,7 @@ async function onResetDefaults() {
   await settings.updateSetting('ttsRefAudioPath', '')
   await settings.updateSetting('ttsRefText', '')
   await settings.updateSetting('ttsLanguage', 'zh')
-  await settings.updateSetting('ttsEngine', 'omnivoice')
+  await settings.updateSetting('ttsEngine', 'edge')
   await settings.updateSetting('edgeDefaultVoice', 'zh-CN-XiaoxiaoNeural')
   await settings.updateSetting('azureApiKey', '')
   await settings.updateSetting('azureRegion', 'eastasia')
@@ -652,9 +697,9 @@ onUnmounted(() => {
             <BaseSelect
               :model-value="settings.ttsEngine"
               :options="[
-                { label: 'OmniVoice 本地引擎（支持声音克隆）', value: 'omnivoice' },
-                { label: '微软在线语音（免费，无需 Key，需联网）', value: 'edge' },
-                { label: 'Azure 官方语音（需 API Key，每月 50 万字符免费）', value: 'azure' }
+                { label: '微软在线语音（免费，无需 Key，需联网，默认）', value: 'edge' },
+                { label: 'Azure 官方语音（需 API Key，每月 50 万字符免费）', value: 'azure' },
+                { label: 'OmniVoice 本地引擎（支持声音克隆，需另装语音服务）', value: 'omnivoice' }
               ]"
               size="md"
               @update:model-value="onSelectTtsEngine"
@@ -677,7 +722,7 @@ onUnmounted(() => {
               />
               <BaseButton variant="default" size="md" @click="onTestTts">测试连接</BaseButton>
             </div>
-            <p class="block-hint">OmniVoice 语音合成服务地址，用于 PPT 讲解配音。请确保服务已启动</p>
+            <p class="block-hint">OmniVoice 语音合成服务地址，用于 PPT 讲解配音。请确保服务已启动；未安装可联系作者领取 OmniVoice 一键启动服务整合包，或前往官网下载</p>
           </div>
 
           <div class="form-block">
@@ -816,6 +861,53 @@ onUnmounted(() => {
 
     <!-- 声音克隆授权确认（选参考音频时强制弹出） -->
     <CloneConsentModal v-model="showCloneConsent" @confirm="onCloneConsentConfirm" />
+
+    <!-- OmniVoice 测试连接失败引导（服务未启动时指引用户领取/下载一键整合包） -->
+    <BaseModal v-model="showTtsServiceGuide" title="OmniVoice 语音服务未连接" :width="440">
+      <div class="tts-guide">
+        <p class="guide-lead">
+          测试连接失败：本地未检测到 OmniVoice 语音服务（服务未启动，或地址与实际端口不一致）。
+        </p>
+
+        <div class="guide-section">
+          <div class="guide-title">获取 OmniVoice 一键整合包</div>
+          <div class="guide-item">
+            <span>① 联系作者领取「OmniVoice 本地一键启动服务」整合包</span>
+            <span class="guide-contact">
+              <span>微信 m743106215</span>
+              <button
+                class="copy-btn"
+                title="复制微信"
+                @click="onCopyItem('微信', 'm743106215')"
+              >
+                <Check v-if="copiedKey === '微信'" :size="12" />
+                <Copy v-else :size="12" />
+              </button>
+            </span>
+          </div>
+          <div class="guide-item">
+            <span>② 或前往官网下载一键整合包：https://ppt.itptg.com/</span>
+          </div>
+        </div>
+
+        <div class="guide-section">
+          <div class="guide-title">启动方法</div>
+          <p class="guide-item">
+            解压后双击「启动语音服务.cmd」启动服务，等待窗口提示服务就绪后重新测试；
+            上方「TTS 语音服务地址」需与启动包端口保持一致（默认 http://127.0.0.1:8080）。
+          </p>
+        </div>
+      </div>
+      <template #footer>
+        <BaseButton variant="default" size="md" @click="onOpenWebsite">
+          <ExternalLink :size="14" />
+          前往官网下载
+        </BaseButton>
+        <BaseButton variant="primary" size="md" @click="showTtsServiceGuide = false">
+          知道了
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1035,6 +1127,47 @@ onUnmounted(() => {
 .copy-btn:hover {
   color: var(--text-1);
   background: var(--bg-4);
+}
+/* OmniVoice 测试连接失败引导弹窗 */
+.tts-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--text-1);
+}
+.guide-lead {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-3);
+}
+.guide-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.guide-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.guide-contact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 18px;
 }
 .danger-zone {
   margin-top: 36px;

@@ -10,7 +10,7 @@
 
 ![img.png](resources/img.png)
 
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-green.svg)](package.json)
 [![Electron](https://img.shields.io/badge/Electron-33-blue.svg)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
@@ -372,13 +372,20 @@ A: 组件内样式必须使用 CSS 变量（`var(--bg-1)` 等），不能硬编�
 
 ## 📄 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
+Copyright (C) 2026 魏彪毅 (weibiaoyi)
 
-**说明**：
-- 您可以免费使用、复制、修改、分发本项目，包括商业用途
-- 分发时必须保留原版权声明（Copyright (c) 2026 魏彪毅）和 MIT 许可证全文
-- 本软件按"现状"提供，不作任何明示或暗示的担保，作者不对使用本软件产生的任何损失承担责任
-- 如需商业授权豁免（如去除署名要求），请联系作者微信 `m743106215`
+本项目采用**双授权模式**，源代码基于 [GNU AGPL-3.0](LICENSE) 开源：
+
+**开源许可（AGPL-3.0）**：
+- 您可以免费使用、学习、修改本项目
+- **修改后如对外分发，必须以 AGPL-3.0 开源全部修改后的源代码**，并保留原版权声明；任何衍生版本同样必须开源，不得闭源商用
+- 网络服务形式向用户提供本软件（或其衍生版本）的，同样适用 AGPL-3.0 的开源义务
+
+**商业授权**：
+- 如需闭源商用、去除署名、集成到商业产品或定制开发，请联系作者购买商业授权，获得豁免
+- 微信：`m743106215` ｜ 邮箱：[18210493942@163.com](mailto:18210493942@163.com)
+
+**免责声明**：本软件按"现状"提供，不作任何明示或暗示的担保，作者不对使用本软件产生的任何损失承担责任。
 
 ## 🙏 致谢
 

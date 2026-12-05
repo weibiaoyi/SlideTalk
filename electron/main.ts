@@ -1,3 +1,21 @@
+/**
+ * SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+ * Copyright (C) 2026 魏彪毅 (weibiaoyi)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { app, BrowserWindow, nativeTheme, ipcMain, dialog, shell, protocol, net } from 'electron'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +27,7 @@ import { initDb, projectRepo, voiceRepo, musicRepo, settingRepo, workRepo } from
 import { startBackend, stopBackend, getBackendUrl, isBackendRunning, getLastError, getLogPath } from './services/pythonService'
 import { startTtsServer, stopTtsServer } from './services/ttsServerService'
 import * as backend from './services/real/backendClient'
-import { getMachineCode, getLicenseStatus, activateLicense, deactivateLicense, startLicenseScheduler, TRIAL_MAX_SLIDES } from './services/licenseService'
+import { getMachineCode, getLicenseStatus, activateLicense, deactivateLicense, startLicenseScheduler, type LicenseStatus } from './services/licenseService'
 import { startUpdateService, checkForUpdates, getUpdateInfo, installUpdate } from './services/updateService'
 
 // 部分 IDE（Trae/VSCode 等 Electron 应用）会把 ELECTRON_FORCE_IS_PACKAGED 透传给子进程，
@@ -50,7 +68,8 @@ const SETTINGS_DEFAULTS: StoreData = {
   llmApiKey: '',
   llmApiBase: 'https://api.siliconflow.cn/v1',
   llmModel: 'deepseek-ai/DeepSeek-V3',
-  // TTS 配置（OmniVoice 服务地址，由用户在设置页配置）
+  // TTS 配置（OmniVoice 服务地址，由用户在设置页配置；默认引擎为微软在线，装好即用）
+  ttsEngine: 'edge',
   ttsEndpoint: 'http://localhost:8002',
   ttsRefAudioPath: '',
   ttsRefText: '',
@@ -88,6 +107,22 @@ function applyLaunchAtLogin(enabled: boolean): void {
   }
 }
 
+function getWindowIconPath(activated: boolean): string {
+  const fileName = activated ? 'zhuanying-logo-gold.png' : 'zhuanying-logo.png'
+  return path.join(__dirname, '..', app.isPackaged ? 'dist' : 'public', fileName)
+}
+
+function updateWindowIcon(status: LicenseStatus): void {
+  if (process.platform === 'win32') {
+    mainWindow?.setIcon(getWindowIconPath(status.activated))
+  }
+}
+
+function publishLicenseStatus(status: LicenseStatus): void {
+  updateWindowIcon(status)
+  mainWindow?.webContents.send('license:changed', status)
+}
+
 function createWindow() {
   // 关闭"记住窗口状态"时不恢复旧 bounds（保存侧在 close 事件里已按开关判断）
   const remember = store.get('rememberWindowState') !== false
@@ -105,6 +140,7 @@ function createWindow() {
     backgroundColor: '#16161A',
     titleBarStyle: 'hidden',
     frame: false,
+    icon: getWindowIconPath(false),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -181,9 +217,7 @@ app.whenReady().then(async () => {
   })
 
   // 启动授权心跳调度器（7 天心跳 + 14 天宽限），状态变化推送给渲染进程
-  startLicenseScheduler((status) => {
-    mainWindow?.webContents.send('license:changed', status)
-  })
+  startLicenseScheduler(publishLicenseStatus)
 
   // 自动更新：启动 10 秒后静默检查（安装版 electron-updater；便携版比对 latest.yml 提示手动下载）
   startUpdateService((e) => {
@@ -280,16 +314,20 @@ ipcMain.handle('settings:set', (_e, key: string, value: unknown) => {
 ipcMain.handle('settings:getAll', () => store.getAll())
 
 // ============ IPC: 授权与激活 ============
-ipcMain.handle('license:status', () => getLicenseStatus())
+ipcMain.handle('license:status', async () => {
+  const status = await getLicenseStatus()
+  updateWindowIcon(status)
+  return status
+})
 ipcMain.handle('license:machineCode', () => getMachineCode())
 ipcMain.handle('license:activate', async (_e, code: string) => {
   const status = await activateLicense(code)
-  mainWindow?.webContents.send('license:changed', status)
+  publishLicenseStatus(status)
   return status
 })
 ipcMain.handle('license:deactivate', async () => {
   const status = await deactivateLicense()
-  mainWindow?.webContents.send('license:changed', status)
+  publishLicenseStatus(status)
   return status
 })
 
@@ -544,10 +582,10 @@ ipcMain.handle('works:reveal', (_e, id: string) => {
 // 配置读取辅助
 type TtsEngine = 'omnivoice' | 'edge' | 'azure'
 
-/** 当前 TTS 引擎（设置页可切：本地 OmniVoice / 微软在线 edge / Azure 官方） */
+/** 当前 TTS 引擎（设置页可切：微软在线 edge（默认）/ Azure 官方 / 本地 OmniVoice） */
 function getTtsEngine(): TtsEngine {
-  const e = (store.get('ttsEngine') as string) || 'omnivoice'
-  return e === 'edge' || e === 'azure' ? e : 'omnivoice'
+  const e = (store.get('ttsEngine') as string) || 'edge'
+  return e === 'omnivoice' || e === 'azure' ? e : 'edge'
 }
 
 /** 系统音色 (v1/v2) 在微软引擎下的映射（小晓→晓晓Neural，小宇→云希Neural） */
@@ -730,6 +768,31 @@ ipcMain.handle('export:checkPowerPoint', () => {
   const cmd = resolveAnimExportCommand()
   return { powerPoint: detectPowerPoint(), script: !!cmd }
 })
+
+// ============ PPT 引擎检测（Office / WPS / LibreOffice，安装或启动时提示用户） ============
+// 注册表探测 COM ProgID + 常见安装路径检查，不启动任何 Office 进程，结果缓存一次
+let _pptEnginesCache: { powerpoint: boolean; wps: boolean; libreoffice: boolean } | null = null
+function detectPptEngines(): { powerpoint: boolean; wps: boolean; libreoffice: boolean } {
+  if (_pptEnginesCache) return _pptEnginesCache
+  const checkReg = (key: string): boolean => {
+    try {
+      return spawnSync('reg', ['query', key], { windowsHide: true }).status === 0
+    } catch {
+      return false
+    }
+  }
+  const powerpoint = checkReg('HKLM\\SOFTWARE\\Classes\\PowerPoint.Application')
+  const wps = checkReg('HKLM\\SOFTWARE\\Classes\\KWPP.Application')
+    || checkReg('HKLM\\SOFTWARE\\Classes\\wps.application')
+  const libreoffice = [
+    'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+    'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+  ].some((p) => fs.existsSync(p))
+  _pptEnginesCache = { powerpoint, wps, libreoffice }
+  return _pptEnginesCache
+}
+
+ipcMain.handle('system:checkPptEngines', () => detectPptEngines())
 
 function debugLogMain(msg: string): void {
   try {
@@ -1052,15 +1115,10 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       throw new Error(`导出参数不完整: outputPath=${options?.outputPath}, fileName=${options?.fileName}`)
     }
 
-    // === 授权闸门：试用版限 5 页 + 导出水印 ===
+    // === 授权闸门：试用版导出水印（不限页数） ===
     const licenseStatus = await getLicenseStatus()
     const isTrial = !licenseStatus.activated
     if (isTrial) {
-      if (project.slides.length > TRIAL_MAX_SLIDES) {
-        const msg = `试用版最多导出前 ${TRIAL_MAX_SLIDES} 页（当前 ${project.slides.length} 页），请在左侧"激活软件"解锁完整版`
-        debugLogMain(`export:video: 试用版页数拦截: ${project.slides.length} 页`)
-        return { success: false, error: msg }
-      }
       debugLogMain(`export:video: 试用模式，导出将带水印（${project.slides.length} 页）`)
     }
 

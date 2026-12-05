@@ -1,9 +1,32 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Copy, HelpCircle, Minus, Square, X } from 'lucide-vue-next'
 import { windowService } from '@/services'
+import { useLicenseStore } from '@/stores/license'
 
+const license = useLicenseStore()
+const logoUrl = computed(() => import.meta.env.BASE_URL + (
+  license.isTrial ? 'zhuanying-logo.png' : 'zhuanying-logo-gold.png'
+))
 const route = useRoute()
 const isMaximized = ref(false)
 
@@ -32,13 +55,7 @@ onUnmounted(() => unsubscribe?.())
   <header class="titlebar">
     <div class="titlebar-left">
       <div class="app-name">
-        <div class="app-logo">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5">
-            <path d="M12 2L2 7l10 5 10-5-10-5z" />
-            <path d="M2 17l10 5 10-5" />
-            <path d="M2 12l10 5 10-5" />
-          </svg>
-        </div>
+        <img class="app-logo" :src="logoUrl" alt="" width="26" height="26" />
         <span>转映</span>
       </div>
     </div>
@@ -92,13 +109,7 @@ onUnmounted(() => unsubscribe?.())
   gap: 6px;
 }
 .app-logo {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--primary), #0096ff);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
 }
 .titlebar-center {
   display: flex;

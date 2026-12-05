@@ -1,3 +1,21 @@
+/**
+ * SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+ * Copyright (C) 2026 魏彪毅 (weibiaoyi)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
@@ -20,6 +38,8 @@ export const useLicenseStore = defineStore('license', () => {
   const loaded = ref(false)
   const showModal = ref(false)
   const activating = ref(false)
+  /** 激活成功后的庆祝页开关（由 CelebrationOverlay 消费） */
+  const celebrating = ref(false)
   let watching = false
 
   /** 是否试用版（未激活） */
@@ -51,6 +71,7 @@ export const useLicenseStore = defineStore('license', () => {
     activating.value = true
     try {
       status.value = (await window.api.license.activate(code)) as LicenseStatus
+      if (status.value.activated) celebrating.value = true
       return status.value.activated
     } finally {
       activating.value = false
@@ -75,7 +96,7 @@ export const useLicenseStore = defineStore('license', () => {
   function openModal() { showModal.value = true }
 
   return {
-    status, loaded, showModal, activating,
+    status, loaded, showModal, activating, celebrating,
     isTrial, expiryText,
     refresh, activate, deactivate, watchChanges, openModal
   }

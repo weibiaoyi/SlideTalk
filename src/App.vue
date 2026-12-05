@@ -1,3 +1,21 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
 import { onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
@@ -5,6 +23,7 @@ import AppTitlebar from '@/components/layout/AppTitlebar.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import ToastContainer from '@/components/common/ToastContainer.vue'
 import ActivationModal from '@/components/license/ActivationModal.vue'
+import CelebrationOverlay from '@/components/license/CelebrationOverlay.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useLicenseStore } from '@/stores/license'
 
@@ -30,13 +49,10 @@ onMounted(async () => {
   settings.setupSystemThemeListener()
 
   // 授权状态：启动即加载 + 监听主进程心跳状态变化
+  // 免费权益（无限生成 PPT + 免费微软在线语音）开箱即用，启动不弹激活窗；
+  // 仅在用户主动点击「激活软件」或触达付费功能时再提示（见各功能入口的拦截提示）
   await license.refresh()
   license.watchChanges()
-  // 首次运行未激活时自动弹一次激活窗（只提示一次，不打扰试用）
-  if (!license.status.activated && !localStorage.getItem('licensePromptShown')) {
-    localStorage.setItem('licensePromptShown', '1')
-    license.openModal()
-  }
 })
 </script>
 
@@ -54,6 +70,8 @@ onMounted(async () => {
       </main>
     </div>
     <ActivationModal />
+    <!-- 激活成功后的全屏庆祝：烟花 + 权益逐条点亮 -->
+    <CelebrationOverlay v-if="license.celebrating" @done="license.celebrating = false" />
     <ToastContainer />
   </div>
 </template>

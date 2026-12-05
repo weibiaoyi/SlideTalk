@@ -1,3 +1,21 @@
+<!--
+  SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+  Copyright (C) 2026 魏彪毅 (weibiaoyi)
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+
+  You should have received a copy of the GNU Affero General Public License
+  along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { Search, Heart, Play, Pause, Check, Star, Plus, Edit3, Trash2, Upload, FolderOpen } from 'lucide-vue-next'
@@ -8,11 +26,23 @@ import BaseTag from '@/components/common/BaseTag.vue'
 import AudioPlayer from '@/components/editor/AudioPlayer.vue'
 import CloneConsentModal from '@/components/voice/CloneConsentModal.vue'
 import { useVoiceStore } from '@/stores/voice'
+import { useLicenseStore } from '@/stores/license'
 import { useToast } from '@/composables/useToast'
 import type { Voice } from '@/types'
 
 const voiceStore = useVoiceStore()
+const license = useLicenseStore()
 const toast = useToast()
+
+/** 自定义音色（声音克隆）为付费功能：未激活时提示开通并展示联系方式 */
+function guardCustomVoice(): boolean {
+  if (license.isTrial) {
+    toast.warning('自定义音色（声音克隆）为高级功能，激活后即可使用；联系方式见激活窗口')
+    license.openModal()
+    return false
+  }
+  return true
+}
 
 const previewSrc = ref('')
 const previewVoiceName = ref('')
@@ -139,6 +169,7 @@ function onUse(id: string, name: string) {
 }
 
 function openAddModal() {
+  if (!guardCustomVoice()) return
   editingId.value = null
   form.value = {
     name: '',
@@ -154,6 +185,7 @@ function openAddModal() {
 }
 
 function openEditModal(voice: Voice) {
+  if (!guardCustomVoice()) return
   editingId.value = voice.id
   form.value = {
     name: voice.name,

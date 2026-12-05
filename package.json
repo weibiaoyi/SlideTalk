@@ -3,7 +3,7 @@
   "version": "1.0.1",
   "description": "转映 · PPT 讲解视频制作工具",
   "author": "魏彪毅 <18210493942@163.com>",
-  "license": "MIT",
+  "license": "AGPL-3.0",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
@@ -75,7 +75,7 @@
           ]
         }
       ],
-      "icon": "resources/icon.png"
+      "icon": "public/zhuanying-logo.png"
     },
     "nsis": {
       "oneClick": false,

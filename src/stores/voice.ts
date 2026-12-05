@@ -1,3 +1,21 @@
+/**
+ * SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+ * Copyright (C) 2026 魏彪毅 (weibiaoyi)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Voice } from '@/types'
@@ -70,8 +88,8 @@ export const MS_VOICES: Voice[] = [
 export const useVoiceStore = defineStore('voice', () => {
   const systemVoices = ref<Voice[]>(JSON.parse(JSON.stringify(SYSTEM_VOICES)))
   const customVoices = ref<Voice[]>([])
-  // 当前 TTS 引擎（决定是否显示微软在线音色、是否禁用克隆音色）
-  const engine = ref<'omnivoice' | 'edge' | 'azure'>('omnivoice')
+  // 当前 TTS 引擎（决定是否显示微软在线音色、是否禁用克隆音色）；默认微软在线（免费即装即用）
+  const engine = ref<'omnivoice' | 'edge' | 'azure'>('edge')
   const msEngine = computed(() => engine.value === 'edge' || engine.value === 'azure')
   const filter = ref({
     type: 'all' as 'all' | 'system' | 'online' | 'custom',
@@ -134,10 +152,12 @@ export const useVoiceStore = defineStore('voice', () => {
     try {
       const data = await window.api.voice.load()
       customVoices.value = Array.isArray(data) ? (data as Voice[]) : []
-      // 加载当前 TTS 引擎（设置页切换时会显式调 setEngine 同步）
+      // 加载当前 TTS 引擎（设置页切换时会显式调 setEngine 同步；未设置时保持默认 edge）
       try {
         const savedEngine = await window.api?.settings?.get?.('ttsEngine') as string | null | undefined
-        if (savedEngine === 'edge' || savedEngine === 'azure') engine.value = savedEngine
+        if (savedEngine === 'omnivoice' || savedEngine === 'edge' || savedEngine === 'azure') {
+          engine.value = savedEngine
+        }
       } catch { /* ignore */ }
       // 加载持久化的默认音色
       const savedDefault = await window.api?.settings?.get?.('defaultVoiceId') as string | null | undefined

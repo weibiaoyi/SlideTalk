@@ -1,4 +1,22 @@
 /**
+ * SlideTalk - PPT 视频制作工具 (https://github.com/weibiaoyi/SlideTalk)
+ * Copyright (C) 2026 魏彪毅 (weibiaoyi)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
  * 授权与激活（主进程）
  *
  * 职责：
@@ -33,9 +51,6 @@ const PRODUCT = 'slidetalk'
 const HEARTBEAT_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
 /** 调度器检查间隔：1 小时 */
 const SCHEDULER_TICK_MS = 60 * 60 * 1000
-
-/** 试用版导出限制：最多导出前 5 页（导出逻辑在 main.ts 的 export:video 中实施） */
-export const TRIAL_MAX_SLIDES = 5
 
 // settings 表存储键
 const KEY_PAYLOAD = 'license_payload'
