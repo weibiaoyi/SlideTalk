@@ -70,6 +70,10 @@ class TtsRequest(BaseModel):
     ref_text: str = ""
     language: str = "zh"
     instructions: Optional[str] = None  # 声音设计关键词（与参考音频二选一）
+    engine: str = "omnivoice"  # omnivoice | edge | azure
+    ms_voice: Optional[str] = None  # 微软在线音色名（edge/azure 引擎）
+    azure_api_key: str = ""
+    azure_region: str = ""
 
 
 class LlmRewriteRequest(BaseModel):
@@ -175,6 +179,10 @@ async def api_tts_single(req: TtsRequest):
             ref_text=req.ref_text,
             language=req.language,
             instructions=req.instructions,
+            engine=req.engine,
+            ms_voice=req.ms_voice,
+            azure_api_key=req.azure_api_key,
+            azure_region=req.azure_region,
         )
         return result
     except Exception as e:

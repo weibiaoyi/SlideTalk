@@ -13,3 +13,5 @@ faster-whisper>=1.0.0
 opencc-python-reimplemented>=0.1.7
 # 动画导出 anim_export.py 走 PowerPoint COM 渲染（win32com.client）
 pywin32>=306
+# 微软在线 TTS 引擎（Edge 朗读服务，免费无 Key，需联网）
+edge-tts>=6.1.0

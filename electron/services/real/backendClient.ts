@@ -67,6 +67,13 @@ export interface TtsConfig {
   refText?: string
   language?: string
   instructions?: string
+  /** TTS 引擎：omnivoice（本地）| edge（微软在线免费）| azure（Azure 官方） */
+  engine?: 'omnivoice' | 'edge' | 'azure'
+  /** 微软在线音色名（edge/azure 引擎使用，如 zh-CN-XiaoxiaoNeural） */
+  msVoice?: string
+  /** Azure 凭据（仅 azure 引擎） */
+  azureKey?: string
+  azureRegion?: string
 }
 
 export interface LlmConfig {
@@ -208,6 +215,10 @@ export async function ttsGenerate(
         ref_text: tts.refText || '',
         language: tts.language || 'zh',
         instructions: tts.instructions || null,
+        engine: tts.engine || 'omnivoice',
+        ms_voice: tts.msVoice || null,
+        azure_api_key: tts.azureKey || '',
+        azure_region: tts.azureRegion || '',
       }),
       signal: controller.signal,
     })

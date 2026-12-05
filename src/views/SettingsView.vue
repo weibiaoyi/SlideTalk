@@ -10,12 +10,28 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseSlider from '@/components/common/BaseSlider.vue'
 import BaseSwitch from '@/components/common/BaseSwitch.vue'
 import { useSettingsStore } from '@/stores/settings'
+import { useVoiceStore, MS_VOICES } from '@/stores/voice'
 import { useToast } from '@/composables/useToast'
 import { systemService } from '@/services'
 import type { ThemeMode, AppSettings } from '@/types'
 
 const settings = useSettingsStore()
+const voiceStore = useVoiceStore()
 const toast = useToast()
+
+// 微软引擎默认音色下拉（与音色库 MS_VOICES 共用同一份音色名）
+const msVoiceOptions = MS_VOICES.map((v) => ({
+  label: `${v.name}（${v.language === 'zh' ? '中文' : '英文'} · ${v.gender === 'female' ? '女' : '男'}）`,
+  value: v.msVoiceName || ''
+}))
+
+// 切换 TTS 引擎：写设置 + 同步音色库（显示/隐藏微软音色）
+async function onSelectTtsEngine(e: string) {
+  await settings.updateSetting('ttsEngine', e as 'omnivoice' | 'edge' | 'azure')
+  voiceStore.setEngine(e as 'omnivoice' | 'edge' | 'azure')
+  const label = e === 'omnivoice' ? 'OmniVoice 本地引擎' : e === 'edge' ? '微软在线（免费）' : 'Azure 官方'
+  toast.success(`已切换到 ${label}${e !== 'omnivoice' ? '，重启后不再启动本地语音服务' : ''}`)
+}
 
 const activeCategory = ref<'general' | 'storage' | 'compose' | 'about' | 'advanced'>('general')
 
@@ -100,18 +116,24 @@ function onTestLlm() {
 }
 
 async function onTestTts() {
-  if (!settings.ttsEndpoint) {
+  // 引擎感知校验：omnivoice 查地址；azure 查 Key；edge 免 Key 直接测
+  const engine = settings.ttsEngine
+  if (engine === 'omnivoice' && !settings.ttsEndpoint) {
     toast.warning('请先填写 TTS 服务地址')
     return
   }
-  toast.info('正在测试 TTS 服务...')
+  if (engine === 'azure' && !settings.azureApiKey) {
+    toast.warning('请先填写 Azure API Key')
+    return
+  }
+  toast.info(engine === 'omnivoice' ? '正在测试 TTS 服务...' : '正在测试微软在线语音（需联网）...')
   try {
     const result = await window.api.tts.generate('测试语音合成', { voiceId: 'default', speed: 1, pitch: 0, volume: 1 } as never)
     if (result) {
-      toast.success('TTS 服务连接正常')
+      toast.success('语音合成服务正常')
     }
   } catch (e) {
-    toast.error('TTS 连接失败: ' + (e as Error).message)
+    toast.error('语音合成失败: ' + (e as Error).message)
   }
 }
 
@@ -151,7 +173,12 @@ async function onResetDefaults() {
   await settings.updateSetting('ttsRefAudioPath', '')
   await settings.updateSetting('ttsRefText', '')
   await settings.updateSetting('ttsLanguage', 'zh')
+  await settings.updateSetting('ttsEngine', 'omnivoice')
+  await settings.updateSetting('edgeDefaultVoice', 'zh-CN-XiaoxiaoNeural')
+  await settings.updateSetting('azureApiKey', '')
+  await settings.updateSetting('azureRegion', 'eastasia')
   await settings.updateSetting('localServicePort', 7878)
+  voiceStore.setEngine('omnivoice')
   toast.success('已恢复默认设置')
 }
 
@@ -540,63 +567,125 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- TTS 语音服务配置 -->
-        <div class="form-block">
-          <label class="block-label">
-            <Network :size="13" />
-            TTS 语音服务地址
-          </label>
-          <div class="path-input">
-            <BaseInput
-              :model-value="settings.ttsEndpoint"
-              placeholder="http://localhost:8002"
-              @update:model-value="(v: string) => settings.updateSetting('ttsEndpoint', v)"
-            />
-            <BaseButton variant="default" size="md" @click="onTestTts">测试连接</BaseButton>
-          </div>
-          <p class="block-hint">OmniVoice 语音合成服务地址，用于 PPT 讲解配音。请确保服务已启动</p>
-        </div>
-
-        <div class="form-block">
-          <label class="block-label">参考音频（声音克隆，可选）</label>
-          <div class="path-input">
-            <BaseInput :model-value="settings.ttsRefAudioPath" placeholder="未设置（使用默认音色）" disabled />
-            <BaseButton variant="default" size="md" @click="onPickRefAudio">
-              <FolderOpen :size="14" />
-              选择
-            </BaseButton>
-          </div>
-          <p class="block-hint">上传一段参考音频可克隆声音特征，留空则使用默认音色</p>
-        </div>
-
-        <div class="form-block">
-          <label class="block-label">参考音频文本（可选）</label>
-          <BaseInput
-            :model-value="settings.ttsRefText"
-            placeholder="参考音频对应的文本内容"
-            @update:model-value="(v: string) => settings.updateSetting('ttsRefText', v)"
-          />
-        </div>
-
+        <!-- TTS 语音引擎切换 -->
         <div class="form-row">
           <div class="form-row__label">
-            <span>语种</span>
-            <span class="hint">语音合成的目标语言</span>
+            <span>TTS 语音引擎</span>
+            <span class="hint">切换后重启生效（微软在线不再启动本地语音服务）</span>
           </div>
           <div class="form-row__control">
             <BaseSelect
-              :model-value="settings.ttsLanguage"
+              :model-value="settings.ttsEngine"
               :options="[
-                { label: '中文', value: 'zh' },
-                { label: '英文', value: 'en' },
-                { label: '日文', value: 'ja' },
-                { label: '韩文', value: 'ko' }
+                { label: 'OmniVoice 本地引擎（支持声音克隆）', value: 'omnivoice' },
+                { label: '微软在线语音（免费，无需 Key，需联网）', value: 'edge' },
+                { label: 'Azure 官方语音（需 API Key，每月 50 万字符免费）', value: 'azure' }
               ]"
               size="md"
-              @update:model-value="(v: string) => settings.updateSetting('ttsLanguage', v)"
+              @update:model-value="onSelectTtsEngine"
             />
           </div>
         </div>
+
+        <!-- OmniVoice 本地引擎配置 -->
+        <template v-if="settings.ttsEngine === 'omnivoice'">
+          <div class="form-block">
+            <label class="block-label">
+              <Network :size="13" />
+              TTS 语音服务地址
+            </label>
+            <div class="path-input">
+              <BaseInput
+                :model-value="settings.ttsEndpoint"
+                placeholder="http://localhost:8002"
+                @update:model-value="(v: string) => settings.updateSetting('ttsEndpoint', v)"
+              />
+              <BaseButton variant="default" size="md" @click="onTestTts">测试连接</BaseButton>
+            </div>
+            <p class="block-hint">OmniVoice 语音合成服务地址，用于 PPT 讲解配音。请确保服务已启动</p>
+          </div>
+
+          <div class="form-block">
+            <label class="block-label">参考音频（声音克隆，可选）</label>
+            <div class="path-input">
+              <BaseInput :model-value="settings.ttsRefAudioPath" placeholder="未设置（使用默认音色）" disabled />
+              <BaseButton variant="default" size="md" @click="onPickRefAudio">
+                <FolderOpen :size="14" />
+                选择
+              </BaseButton>
+            </div>
+            <p class="block-hint">上传一段参考音频可克隆声音特征，留空则使用默认音色</p>
+          </div>
+
+          <div class="form-block">
+            <label class="block-label">参考音频文本（可选）</label>
+            <BaseInput
+              :model-value="settings.ttsRefText"
+              placeholder="参考音频对应的文本内容"
+              @update:model-value="(v: string) => settings.updateSetting('ttsRefText', v)"
+            />
+          </div>
+
+          <div class="form-row">
+            <div class="form-row__label">
+              <span>语种</span>
+              <span class="hint">语音合成的目标语言</span>
+            </div>
+            <div class="form-row__control">
+              <BaseSelect
+                :model-value="settings.ttsLanguage"
+                :options="[
+                  { label: '中文', value: 'zh' },
+                  { label: '英文', value: 'en' },
+                  { label: '日文', value: 'ja' },
+                  { label: '韩文', value: 'ko' }
+                ]"
+                size="md"
+                @update:model-value="(v: string) => settings.updateSetting('ttsLanguage', v)"
+              />
+            </div>
+          </div>
+        </template>
+
+        <!-- 微软在线引擎配置（edge / azure） -->
+        <template v-else>
+          <div class="form-block">
+            <label class="block-label">默认微软音色</label>
+            <div class="path-input">
+              <BaseSelect
+                :model-value="settings.edgeDefaultVoice"
+                :options="msVoiceOptions"
+                size="md"
+                @update:model-value="(v: string) => settings.updateSetting('edgeDefaultVoice', v)"
+              />
+              <BaseButton variant="default" size="md" @click="onTestTts">测试语音</BaseButton>
+            </div>
+            <p class="block-hint">编辑器音色下拉已同步增加微软在线音色；克隆音色在微软引擎下不可用</p>
+          </div>
+
+          <div v-if="settings.ttsEngine === 'azure'" class="form-block">
+            <label class="block-label">
+              <Key :size="13" />
+              Azure API Key
+            </label>
+            <BaseInput
+              :model-value="settings.azureApiKey"
+              type="password"
+              placeholder="Azure Speech 订阅 Key"
+              @update:model-value="(v: string) => settings.updateSetting('azureApiKey', v)"
+            />
+          </div>
+
+          <div v-if="settings.ttsEngine === 'azure'" class="form-block">
+            <label class="block-label">Azure Region</label>
+            <BaseInput
+              :model-value="settings.azureRegion"
+              placeholder="eastasia"
+              @update:model-value="(v: string) => settings.updateSetting('azureRegion', v)"
+            />
+            <p class="block-hint">Azure 语音资源所在区域，如 eastasia / southeastasia / eastus</p>
+          </div>
+        </template>
 
         <!-- LLM 配置 -->
         <div class="form-block">

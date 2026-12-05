@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const props = withDefaults(defineProps<{
   modelValue: string | number
-  options: Array<{ label: string; value: string | number }>
+  options: Array<{ label: string; value: string | number; disabled?: boolean }>
   disabled?: boolean
   size?: 'sm' | 'md' | 'lg'
   placeholder?: string
@@ -28,7 +28,7 @@ function onChange(e: Event) {
     @change="onChange"
   >
     <option v-if="!options.length" value="" disabled>{{ placeholder }}</option>
-    <option v-for="opt in options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+    <option v-for="opt in options" :key="opt.value" :value="opt.value" :disabled="opt.disabled">{{ opt.label }}</option>
   </select>
 </template>
 

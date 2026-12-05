@@ -24,11 +24,14 @@ const previewSrc = ref('')
 const previewingVoiceId = ref('')
 
 // 音色选项从 voice store 动态加载，首项为"请选择音色"占位
+// 微软在线引擎下克隆音色（custom）不可用 → 禁选并标注
 const voiceOptions = computed(() => [
   { label: '请选择音色', value: 'default' },
   ...voiceStore.list.map((v) => ({
-    label: `${v.name} · ${v.gender === 'female' ? '女声' : '男声'} · ${v.description}`,
+    label: `${v.name} · ${v.gender === 'female' ? '女声' : '男声'} · ${v.description}`
+      + (voiceStore.msEngine && v.type === 'custom' ? '（克隆音色需 OmniVoice 引擎）' : ''),
     value: v.id,
+    disabled: voiceStore.msEngine && v.type === 'custom',
   }))
 ])
 
@@ -131,6 +134,9 @@ function openGlobalStyle() {
           <label class="form-label">音色</label>
           <BaseSelect v-model="voiceId" :options="voiceOptions" size="sm" />
         </div>
+        <p v-if="voiceStore.msEngine" class="engine-hint">
+          当前为微软在线语音引擎（{{ voiceStore.engine === 'azure' ? 'Azure 官方' : '免费在线' }}），克隆音色不可用
+        </p>
         <div class="form-row">
           <label class="form-label">试听</label>
           <div class="preview-row">
@@ -330,6 +336,11 @@ function openGlobalStyle() {
   color: var(--text-3);
   font-weight: 400;
   font-size: 11px;
+}
+.engine-hint {
+  margin: -2px 0 4px;
+  font-size: 11px;
+  color: var(--text-3);
 }
 .preview-row {
   display: flex;

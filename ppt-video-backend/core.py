@@ -26,6 +26,13 @@ import httpx
 from PIL import Image
 from pptx import Presentation as PptxPresentation
 
+# 微软在线 TTS（edge-tts，免费无 Key；缺失时对应引擎报错提示安装）
+try:
+    import edge_tts  # type: ignore
+    _HAS_EDGE_TTS = True
+except ImportError:
+    _HAS_EDGE_TTS = False
+
 logger = logging.getLogger(__name__)
 
 # comtypes 仅 Windows 可用，用于调 PowerPoint / WPS COM 自动化
@@ -553,6 +560,68 @@ async def _register_voice(client: httpx.AsyncClient, endpoint: str,
     logger.info(f"TTS 音色注册成功: {name} <- {ref_audio_path}")
 
 
+# ----------------------------------------------------------------------
+# 微软在线 TTS 适配层（edge-tts / Azure Speech REST）
+# ----------------------------------------------------------------------
+# 微软在线音色兜底（voiceId 未映射到具体音色时使用）
+_MS_VOICE_FALLBACK = "zh-CN-XiaoxiaoNeural"
+
+
+async def _tts_generate_edge(text: str, output_path: str, voice: str) -> None:
+    """edge-tts 在线合成（微软 Edge 朗读服务，免费无 Key，需联网）→ mp3 → ffmpeg 转 wav"""
+    if not _HAS_EDGE_TTS:
+        raise RuntimeError("edge-tts 未安装，无法使用微软在线语音（请在后端环境执行: "
+                           "uv pip install edge-tts）")
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+        tmp_mp3 = tmp.name
+    try:
+        communicate = edge_tts.Communicate(text, voice)
+        await communicate.save(tmp_mp3)
+        ffmpeg = resolve_ffmpeg()
+        subprocess.run(
+            [ffmpeg, "-y", "-i", tmp_mp3, "-ac", "1", "-ar", "24000",
+             "-acodec", "pcm_s16le", output_path],
+            check=True, capture_output=True, timeout=60,
+        )
+    except Exception as e:
+        # edge-tts 是微软 Edge 朗读的在线接口，失败多为网络问题或微软侧接口变更
+        raise RuntimeError(
+            f"微软在线语音合成失败（需联网；若持续失败请检查网络或更新 edge-tts）: {e}") from e
+    finally:
+        try:
+            os.unlink(tmp_mp3)
+        except OSError:
+            pass
+
+
+# Azure Speech 官方 REST 输出格式：24kHz 16bit 单声道 WAV（后端管线统一吃 wav）
+_AZURE_OUTPUT_FORMAT = "riff-24khz-16bit-mono-pcm"
+
+
+async def _tts_generate_azure(text: str, output_path: str, voice: str,
+                              api_key: str, region: str) -> None:
+    """Azure Speech 官方 REST 合成（免费层 F0 每月 50 万字符，需 API Key + Region）"""
+    from xml.sax.saxutils import escape
+    if not api_key or not region:
+        raise RuntimeError("Azure TTS 需要配置 API Key 和 Region（在设置页填写）")
+    # 音色名形如 zh-CN-XiaoxiaoNeural → 区域 zh-CN
+    locale = voice.rsplit("-", 1)[0] if "-" in voice else "zh-CN"
+    ssml = (f"<speak version='1.0' xml:lang='{locale}'>"
+            f"<voice name='{escape(voice)}'>{escape(text)}</voice></speak>")
+    url = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.post(url, content=ssml.encode("utf-8"), headers={
+            "Ocp-Apim-Subscription-Key": api_key,
+            "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": _AZURE_OUTPUT_FORMAT,
+            "User-Agent": "ppt-video-assistant",
+        })
+    if resp.status_code != 200:
+        raise RuntimeError(f"Azure TTS 合成失败 (HTTP {resp.status_code}): {resp.text[:200]}")
+    with open(output_path, "wb") as f:
+        f.write(resp.content)
+
+
 async def tts_generate(
     text: str,
     output_path: str,
@@ -561,22 +630,42 @@ async def tts_generate(
     ref_text: str = "",
     language: str = "zh",
     instructions: Optional[str] = None,
+    engine: str = "omnivoice",
+    ms_voice: Optional[str] = None,
+    azure_api_key: str = "",
+    azure_region: str = "",
 ) -> dict:
     """调用外部 TTS 服务合成语音
 
     Args:
         text: 要合成的文本
         output_path: 输出 wav 路径
-        tts_endpoint: TTS 服务地址（如 http://localhost:8002）
-        ref_audio_path: 参考音频路径（声音克隆模式，可选）
+        tts_endpoint: TTS 服务地址（如 http://localhost:8002，仅 omnivoice 引擎使用）
+        ref_audio_path: 参考音频路径（声音克隆模式，可选，仅 omnivoice 引擎）
         ref_text: 参考音频逐字稿（克隆必填，服务端不做 ASR 自动转写）
         language: 语种
         instructions: 声音设计关键词（如"女"/"男"，与参考音频二选一，
                       词表：性别/年龄/音调/耳语/方言，逗号分隔）
+        engine: TTS 引擎 omnivoice（本地克隆/声音设计）| edge（微软在线，免费无 Key）
+                | azure（Azure Speech 官方，需 Key）
+        ms_voice: 微软在线音色名（如 zh-CN-XiaoxiaoNeural，edge/azure 引擎使用）
+        azure_api_key / azure_region: Azure 凭据（仅 azure 引擎）
 
     Returns:
         {"audio_path": "...", "duration": 5.2, "text": "..."}
     """
+    # 微软在线引擎（edge/azure）：不支持克隆与声音设计，直接按音色名合成
+    if engine in ("edge", "azure"):
+        voice = (ms_voice or "").strip() or _MS_VOICE_FALLBACK
+        logger.info(f"TTS 引擎={engine}, 音色={voice}")
+        if engine == "azure":
+            await _tts_generate_azure(text, output_path, voice,
+                                     azure_api_key, azure_region)
+        else:
+            await _tts_generate_edge(text, output_path, voice)
+        duration = _get_wav_duration(output_path)
+        return {"audio_path": output_path, "duration": duration, "text": text}
+
     payload = {"input": text, "response_format": "wav",
                "language": _map_tts_language(language)}
     voice_name: Optional[str] = None

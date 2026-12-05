@@ -163,15 +163,21 @@ app.whenReady().then(async () => {
   })
 
   // 异步启动 OmniVoice 便携版 TTS 服务（端口取自 ttsEndpoint 配置，默认 8002）
+  // 引擎切到微软在线（edge/azure）时不启动本地服务，省内存、启动更快
   // 端口被占用（用户自起服务）或便携包缺失时静默跳过，不阻塞应用
-  const ttsEndpoint = (store.get('ttsEndpoint') as string) || 'http://localhost:8002'
-  try {
-    const ttsPort = Number(new URL(ttsEndpoint).port) || 8002
-    startTtsServer(ttsPort).catch((e) => {
-      console.error('[main] TTS 服务启动失败:', e)
-    })
-  } catch {
-    console.error('[main] ttsEndpoint 配置无效:', ttsEndpoint)
+  const ttsEngine = getTtsEngine()
+  if (ttsEngine === 'omnivoice') {
+    const ttsEndpoint = (store.get('ttsEndpoint') as string) || 'http://localhost:8002'
+    try {
+      const ttsPort = Number(new URL(ttsEndpoint).port) || 8002
+      startTtsServer(ttsPort).catch((e) => {
+        console.error('[main] TTS 服务启动失败:', e)
+      })
+    } catch {
+      console.error('[main] ttsEndpoint 配置无效:', ttsEndpoint)
+    }
+  } else {
+    console.log(`[main] TTS 引擎为 ${ttsEngine}（微软在线），跳过本地 OmniVoice 服务启动`)
   }
 
   app.on('activate', () => {
@@ -469,12 +475,61 @@ ipcMain.handle('works:reveal', (_e, id: string) => {
 
 // ============ IPC: 业务接口（调用本地 Python 后端）============
 // 配置读取辅助
-function getTtsConfig(): backend.TtsConfig {
-  return {
+type TtsEngine = 'omnivoice' | 'edge' | 'azure'
+
+/** 当前 TTS 引擎（设置页可切：本地 OmniVoice / 微软在线 edge / Azure 官方） */
+function getTtsEngine(): TtsEngine {
+  const e = (store.get('ttsEngine') as string) || 'omnivoice'
+  return e === 'edge' || e === 'azure' ? e : 'omnivoice'
+}
+
+/** 系统音色 (v1/v2) 在微软引擎下的映射（小晓→晓晓Neural，小宇→云希Neural） */
+const SYSTEM_MS_VOICES: Record<string, string> = {
+  v1: 'zh-CN-XiaoxiaoNeural',
+  v2: 'zh-CN-YunxiNeural',
+}
+
+/** 解析微软引擎音色名：音色库 msVoiceName → 系统音色映射 → 全局默认音色 → 兜底 */
+function resolveMsVoice(voiceId: string | undefined): string {
+  if (voiceId && SYSTEM_MS_VOICES[voiceId]) return SYSTEM_MS_VOICES[voiceId]
+  if (voiceId) {
+    try {
+      const voices = voiceRepo.list() as Array<{ id: string; msVoiceName?: string }>
+      const v = voices.find((x) => x.id === voiceId)
+      if (v?.msVoiceName) return v.msVoiceName
+      if (!SYSTEM_MS_VOICES[voiceId]) {
+        // 克隆音色在微软引擎下不支持 → 回退全局默认音色（前端已禁选，此处兜底）
+        debugLogMain(`resolveMsVoice: 音色 ${voiceId} 不支持微软引擎，回退默认微软音色`)
+      }
+    } catch (e) {
+      debugLogMain(`resolveMsVoice: 读取音色库失败: ${(e as Error).message}`)
+    }
+  }
+  return (store.get('edgeDefaultVoice') as string) || 'zh-CN-XiaoxiaoNeural'
+}
+
+/** 组装 TTS 配置：omnivoice 引擎带克隆/声音设计参数；微软引擎带音色名/Azure 凭据 */
+function getTtsConfig(voiceId?: string): backend.TtsConfig {
+  const engine = getTtsEngine()
+  const base: backend.TtsConfig = {
     ttsEndpoint: (store.get('ttsEndpoint') as string) || 'http://localhost:8002',
     refAudioPath: (store.get('ttsRefAudioPath') as string) || undefined,
     refText: (store.get('ttsRefText') as string) || undefined,
     language: (store.get('ttsLanguage') as string) || 'zh',
+    engine,
+  }
+  if (engine === 'omnivoice') return base
+  return {
+    ...base,
+    // 微软引擎不支持克隆/声音设计，忽略参考音频参数
+    refAudioPath: undefined,
+    refText: undefined,
+    instructions: undefined,
+    msVoice: resolveMsVoice(voiceId),
+    ...(engine === 'azure' ? {
+      azureKey: (store.get('azureApiKey') as string) || '',
+      azureRegion: (store.get('azureRegion') as string) || 'eastasia',
+    } : {}),
   }
 }
 
@@ -643,38 +698,47 @@ ipcMain.handle('ppt:parse', async (_e, filePath: string) => {
 })
 
 ipcMain.handle('tts:generate', async (_e, text: string, _voice: unknown, refAudioPath?: string, refText?: string) => {
-  const baseConfig = getTtsConfig()
-  // 系统音色（v1/v2）走声音设计关键词，不使用参考音频
   const voiceId = (_voice as { voiceId?: string } | null)?.voiceId
-  const sysInstructions = resolveVoiceInstructions(voiceId)
-  // 前端传的 refAudioPath 覆盖全局配置（相对路径 → 绝对路径）
-  let resolvedRefAudio = baseConfig.refAudioPath
-  let resolvedRefText: string | undefined = baseConfig.refText
-  if (sysInstructions) {
-    resolvedRefAudio = undefined
-    resolvedRefText = undefined
-    debugLogMain(`tts:generate: 系统音色 ${voiceId} 使用声音设计: "${sysInstructions}"`)
-  } else if (refAudioPath) {
-    const absPath = path.isAbsolute(refAudioPath)
-      ? refAudioPath
-      : path.join(__dirname, '..', 'public', refAudioPath)
-    if (fs.existsSync(absPath)) {
-      resolvedRefAudio = absPath
-      // refText 由前端从音色库透传（便携版 TTS 服务克隆必填，服务端无 ASR 自动转写）
-      resolvedRefText = refText
-      debugLogMain(`tts:generate: 使用音色参考音频 ${absPath}, refText=${refText ? '(已传)' : '(空,将使用默认音色)'}`)
-    } else {
-      debugLogMain(`tts:generate: 参考音频不存在 ${absPath}, fallback 到全局配置`)
-    }
-  }
+  const engine = getTtsEngine()
   const tStart = Date.now()
   try {
-    const result = await backend.ttsGenerate(text, {
-      ...baseConfig,
-      refAudioPath: resolvedRefAudio,
-      refText: resolvedRefText,
-      instructions: sysInstructions,
-    })
+    let config: backend.TtsConfig
+    if (engine !== 'omnivoice') {
+      // 微软在线引擎：按 voiceId 解析音色名，不支持克隆/声音设计
+      config = getTtsConfig(voiceId)
+      debugLogMain(`tts:generate: 微软引擎=${engine}, 音色=${config.msVoice}`)
+    } else {
+      const baseConfig = getTtsConfig()
+      // 系统音色（v1/v2）走声音设计关键词，不使用参考音频
+      const sysInstructions = resolveVoiceInstructions(voiceId)
+      // 前端传的 refAudioPath 覆盖全局配置（相对路径 → 绝对路径）
+      let resolvedRefAudio = baseConfig.refAudioPath
+      let resolvedRefText: string | undefined = baseConfig.refText
+      if (sysInstructions) {
+        resolvedRefAudio = undefined
+        resolvedRefText = undefined
+        debugLogMain(`tts:generate: 系统音色 ${voiceId} 使用声音设计: "${sysInstructions}"`)
+      } else if (refAudioPath) {
+        const absPath = path.isAbsolute(refAudioPath)
+          ? refAudioPath
+          : path.join(__dirname, '..', 'public', refAudioPath)
+        if (fs.existsSync(absPath)) {
+          resolvedRefAudio = absPath
+          // refText 由前端从音色库透传（便携版 TTS 服务克隆必填，服务端无 ASR 自动转写）
+          resolvedRefText = refText
+          debugLogMain(`tts:generate: 使用音色参考音频 ${absPath}, refText=${refText ? '(已传)' : '(空,将使用默认音色)'}`)
+        } else {
+          debugLogMain(`tts:generate: 参考音频不存在 ${absPath}, fallback 到全局配置`)
+        }
+      }
+      config = {
+        ...baseConfig,
+        refAudioPath: resolvedRefAudio,
+        refText: resolvedRefText,
+        instructions: sysInstructions,
+      }
+    }
+    const result = await backend.ttsGenerate(text, config)
     debugLogMain(`tts:generate: 成功, 耗时=${((Date.now() - tStart) / 1000).toFixed(1)}s, duration=${result.duration}s`)
     return result
   } catch (e) {
@@ -958,13 +1022,15 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
         sendProgress('voice', (j + 1) / needTtsIndices.length, `正在合成语音 ${j + 1}/${needTtsIndices.length}（第 ${idx + 1} 页）`,
           'voice', j + 1, needTtsIndices.length)
         try {
-          // 根据每页 voiceConfig.voiceId 解析：系统音色→声音设计关键词；自定义音色→参考音频+逐字稿
+          // 根据每页 voiceConfig.voiceId 解析：
+          // 微软引擎 → 按 voiceId 映射微软音色名；OmniVoice → 系统音色用声音设计 / 自定义音色用参考音频+逐字稿
           const voiceId = slide.voiceConfig?.voiceId
-          const sysInstructions = resolveVoiceInstructions(voiceId)
-          const refAudio = sysInstructions ? undefined : resolveVoiceRefAudio(voiceId)
-          const refText = sysInstructions ? undefined : resolveVoiceRefText(voiceId)
+          const engine = getTtsEngine()
+          const sysInstructions = engine === 'omnivoice' ? resolveVoiceInstructions(voiceId) : undefined
+          const refAudio = engine === 'omnivoice' && !sysInstructions ? resolveVoiceRefAudio(voiceId) : undefined
+          const refText = engine === 'omnivoice' && !sysInstructions ? resolveVoiceRefText(voiceId) : undefined
           const ttsResult = await backend.ttsGenerate(slide.script, {
-            ...getTtsConfig(),
+            ...getTtsConfig(voiceId),
             refAudioPath: refAudio,
             refText,
             instructions: sysInstructions,

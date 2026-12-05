@@ -44,6 +44,7 @@ export interface Voice {
   sampleUrl: string
   refAudioPath?: string   // TTS 参考音频相对路径（相对于 public/）
   refText?: string        // TTS 参考文本
+  msVoiceName?: string    // 微软在线音色名（edge/azure 引擎，如 zh-CN-XiaoxiaoNeural）
   favorite?: boolean
 }
 
@@ -184,6 +185,13 @@ export interface AppSettings {
   ttsRefAudioPath: string
   ttsRefText: string
   ttsLanguage: string
+  // TTS 引擎切换：omnivoice 本地克隆 | edge 微软在线（免费无 Key）| azure Azure 官方（需 Key）
+  ttsEngine: 'omnivoice' | 'edge' | 'azure'
+  // 微软引擎默认音色（voiceId 未映射时的兜底音色）
+  edgeDefaultVoice: string
+  // Azure Speech 凭据（仅 azure 引擎）
+  azureApiKey: string
+  azureRegion: string
   localServicePort: number
 }
 

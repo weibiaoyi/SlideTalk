@@ -20,6 +20,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const ttsRefAudioPath = ref('')
   const ttsRefText = ref('')
   const ttsLanguage = ref('zh')
+  const ttsEngine = ref<'omnivoice' | 'edge' | 'azure'>('omnivoice')
+  const edgeDefaultVoice = ref('zh-CN-XiaoxiaoNeural')
+  const azureApiKey = ref('')
+  const azureRegion = ref('eastasia')
   const localServicePort = ref(7878)
 
   let loaded = false
@@ -45,6 +49,10 @@ export const useSettingsStore = defineStore('settings', () => {
     ttsRefAudioPath.value = all.ttsRefAudioPath ?? ''
     ttsRefText.value = all.ttsRefText ?? ''
     ttsLanguage.value = all.ttsLanguage ?? 'zh'
+    ttsEngine.value = all.ttsEngine ?? 'omnivoice'
+    edgeDefaultVoice.value = all.edgeDefaultVoice ?? 'zh-CN-XiaoxiaoNeural'
+    azureApiKey.value = all.azureApiKey ?? ''
+    azureRegion.value = all.azureRegion ?? 'eastasia'
     localServicePort.value = all.localServicePort ?? 7878
   }
 
@@ -73,6 +81,10 @@ export const useSettingsStore = defineStore('settings', () => {
       case 'ttsRefAudioPath': ttsRefAudioPath.value = value as string; break
       case 'ttsRefText': ttsRefText.value = value as string; break
       case 'ttsLanguage': ttsLanguage.value = value as string; break
+      case 'ttsEngine': ttsEngine.value = value as 'omnivoice' | 'edge' | 'azure'; break
+      case 'edgeDefaultVoice': edgeDefaultVoice.value = value as string; break
+      case 'azureApiKey': azureApiKey.value = value as string; break
+      case 'azureRegion': azureRegion.value = value as string; break
       case 'localServicePort': localServicePort.value = value as number; break
     }
     await window.api.settings.set(key, value)
@@ -106,6 +118,7 @@ export const useSettingsStore = defineStore('settings', () => {
     defaultExportPath, cachePath, renderThreads, hardwareAccel, keepTempFiles,
     llmApiKey, llmApiBase, llmModel,
     ttsEndpoint, ttsRefAudioPath, ttsRefText, ttsLanguage,
+    ttsEngine, edgeDefaultVoice, azureApiKey, azureRegion,
     localServicePort,
     load, setTheme, updateSetting, applyTheme, setupSystemThemeListener
   }

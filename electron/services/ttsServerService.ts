@@ -113,9 +113,11 @@ export async function startTtsServer(port: number): Promise<string | null> {
     }
 
     // 关键：cwd=便携包目录 + 相对路径，规避中文绝对路径编码损坏问题
+    // 权重精度：base 用 BF16（LM 接近无损），codec 用 F32（音频编解码器对量化极敏感，
+    // 官方 README 示例均用 tokenizer-F32；Q8_0 codec 是音质劣化的主要来源）
     const args = [
-      '--model', 'models/omnivoice-base-Q8_0.gguf',
-      '--codec', 'models/omnivoice-tokenizer-Q8_0.gguf',
+      '--model', 'models/omnivoice-base-BF16.gguf',
+      '--codec', 'models/omnivoice-tokenizer-F32.gguf',
       '--lang', 'chinese',
       '--host', '127.0.0.1',
       '--port', String(port),

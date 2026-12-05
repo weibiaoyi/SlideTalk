@@ -89,8 +89,8 @@ const form = reactive({
   outputPath: settingsStore.defaultExportPath || '',
   fileName: props.projectName + '-export',
   burnSubtitle: true,
-  // 动画保真导出（PowerPoint COM 渲染，保留 PPT 原生动画）
-  keepAnimation: true,
+  // 动画保真导出（PowerPoint COM 渲染，保留 PPT 原生动画）。默认关闭：渲染显著更慢
+  keepAnimation: false,
   coverMode: 'first' as ExportOptions['coverMode'],
   audioBitrate: 192,
   audioChannel: 'stereo' as ExportOptions['audioChannel'],

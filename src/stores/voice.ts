@@ -22,9 +22,57 @@ const SYSTEM_VOICES: Voice[] = [
   }
 ]
 
+// 微软在线音色（edge-tts / Azure 共用同一批音色名，引擎切微软时显示，不可删除）
+// 音色名与微软官方 Neural 列表一致，msVoiceName 透传给后端合成
+export const MS_VOICES: Voice[] = [
+  {
+    id: 'ms-xiaoxiao', name: '晓晓', gender: 'female', language: 'zh', scene: 'general', type: 'online',
+    description: '微软晓晓，活泼自然女声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-XiaoxiaoNeural'
+  },
+  {
+    id: 'ms-xiaoyi', name: '晓伊', gender: 'female', language: 'zh', scene: 'emotion', type: 'online',
+    description: '微软晓伊，温暖亲和女声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-XiaoyiNeural'
+  },
+  {
+    id: 'ms-yunxi', name: '云希', gender: 'male', language: 'zh', scene: 'general', type: 'online',
+    description: '微软云希，阳光年轻男声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-YunxiNeural'
+  },
+  {
+    id: 'ms-yunjian', name: '云健', gender: 'male', language: 'zh', scene: 'emotion', type: 'online',
+    description: '微软云健，浑厚磁性男声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-YunjianNeural'
+  },
+  {
+    id: 'ms-yunyang', name: '云扬', gender: 'male', language: 'zh', scene: 'news', type: 'online',
+    description: '微软云扬，新闻播音专业男声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-YunyangNeural'
+  },
+  {
+    id: 'ms-yunxia', name: '云夏', gender: 'male', language: 'zh', scene: 'general', type: 'online',
+    description: '微软云夏，清亮少年男声（免费在线）',
+    sampleUrl: '', msVoiceName: 'zh-CN-YunxiaNeural'
+  },
+  {
+    id: 'ms-aria', name: 'Aria', gender: 'female', language: 'en', scene: 'general', type: 'online',
+    description: 'Microsoft Aria, natural female voice',
+    sampleUrl: '', msVoiceName: 'en-US-AriaNeural'
+  },
+  {
+    id: 'ms-guy', name: 'Guy', gender: 'male', language: 'en', scene: 'general', type: 'online',
+    description: 'Microsoft Guy, natural male voice',
+    sampleUrl: '', msVoiceName: 'en-US-GuyNeural'
+  }
+]
+
 export const useVoiceStore = defineStore('voice', () => {
   const systemVoices = ref<Voice[]>(JSON.parse(JSON.stringify(SYSTEM_VOICES)))
   const customVoices = ref<Voice[]>([])
+  // 当前 TTS 引擎（决定是否显示微软在线音色、是否禁用克隆音色）
+  const engine = ref<'omnivoice' | 'edge' | 'azure'>('omnivoice')
+  const msEngine = computed(() => engine.value === 'edge' || engine.value === 'azure')
   const filter = ref({
     type: 'all' as 'all' | 'system' | 'online' | 'custom',
     gender: 'all' as 'all' | 'male' | 'female',
@@ -35,7 +83,17 @@ export const useVoiceStore = defineStore('voice', () => {
   const defaultVoiceId = ref('v1')
   const loaded = ref(false)
 
-  const list = computed<Voice[]>(() => [...systemVoices.value, ...customVoices.value])
+  // 引擎为微软在线时注入微软音色；克隆音色（custom）在微软引擎下由 UI 禁选
+  const list = computed<Voice[]>(() => [
+    ...systemVoices.value,
+    ...(msEngine.value ? MS_VOICES : []),
+    ...customVoices.value,
+  ])
+
+  /** 引擎切换（设置页调用；切回 OmniVoice 后微软音色自动从列表隐藏） */
+  function setEngine(e: 'omnivoice' | 'edge' | 'azure') {
+    engine.value = e
+  }
 
   const filtered = computed(() => {
     let arr = list.value
@@ -76,6 +134,11 @@ export const useVoiceStore = defineStore('voice', () => {
     try {
       const data = await window.api.voice.load()
       customVoices.value = Array.isArray(data) ? (data as Voice[]) : []
+      // 加载当前 TTS 引擎（设置页切换时会显式调 setEngine 同步）
+      try {
+        const savedEngine = await window.api?.settings?.get?.('ttsEngine') as string | null | undefined
+        if (savedEngine === 'edge' || savedEngine === 'azure') engine.value = savedEngine
+      } catch { /* ignore */ }
       // 加载持久化的默认音色
       const savedDefault = await window.api?.settings?.get?.('defaultVoiceId') as string | null | undefined
       if (savedDefault) defaultVoiceId.value = savedDefault
@@ -140,7 +203,8 @@ export const useVoiceStore = defineStore('voice', () => {
 
   return {
     systemVoices, customVoices, list, filter, defaultVoiceId, loaded,
+    engine, msEngine,
     filtered, favorites,
-    toggleFavorite, setFilter, setDefault, load, save, add, remove, update, getById
+    toggleFavorite, setFilter, setDefault, setEngine, load, save, add, remove, update, getById
   }
 })
