@@ -1,4 +1,5 @@
 import { app, BrowserWindow, nativeTheme, ipcMain, dialog, shell, protocol, net } from 'electron'
+import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { execFile, spawn, spawnSync } from 'node:child_process'
@@ -66,8 +67,26 @@ const store = {
 
 let mainWindow: BrowserWindow | null = null
 
+/** 开机启动（打包后才有意义；dev 模式注册的是 electron.exe 路径，跳过避免误注册） */
+function applyLaunchAtLogin(enabled: boolean): void {
+  if (!app.isPackaged) {
+    debugLogMain(`[launchAtLogin] 开发模式，跳过开机启动设置 (${enabled})`)
+    return
+  }
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled })
+    debugLogMain(`[launchAtLogin] 开机启动已${enabled ? '开启' : '关闭'}`)
+  } catch (e) {
+    debugLogMain(`[launchAtLogin] 设置失败: ${(e as Error).message}`)
+  }
+}
+
 function createWindow() {
-  const bounds = store.get('windowBounds') as { width: number; height: number; x?: number; y?: number }
+  // 关闭"记住窗口状态"时不恢复旧 bounds（保存侧在 close 事件里已按开关判断）
+  const remember = store.get('rememberWindowState') !== false
+  const bounds = remember
+    ? (store.get('windowBounds') as { width: number; height: number; x?: number; y?: number })
+    : undefined
   mainWindow = new BrowserWindow({
     width: bounds?.width || 1440,
     height: bounds?.height || 900,
@@ -131,6 +150,8 @@ app.whenReady().then(async () => {
   // 初始化 SQLite（打开库、建表、旧 JSON 数据自动迁移）
   initDb()
   nativeTheme.themeSource = (store.get('theme') as 'system' | 'light' | 'dark') || 'system'
+  // 开机启动：按已保存设置应用（设置页切换时实时生效，见 settings:set）
+  applyLaunchAtLogin(!!store.get('launchAtLogin'))
 
   // works:// 协议处理器：按作品 id 服务视频/缩略图文件（仅限 exports 表登记的路径）
   protocol.handle('works', (request) => {
@@ -243,6 +264,9 @@ ipcMain.handle('settings:set', (_e, key: string, value: unknown) => {
   store.set(key, value)
   if (key === 'theme') {
     nativeTheme.themeSource = value as 'system' | 'light' | 'dark'
+  }
+  if (key === 'launchAtLogin') {
+    applyLaunchAtLogin(!!value)
   }
   return true
 })
@@ -359,6 +383,42 @@ async function resolveFfPaths(): Promise<{ ffmpeg: string; ffprobe: string }> {
   _ffmpegPath = 'ffmpeg'
   _ffprobePath = 'ffprobe'
   return { ffmpeg: _ffmpegPath, ffprobe: _ffprobePath }
+}
+
+// ============ 视频编码参数（渲染线程 + 硬件加速） ============
+// 硬件加速开启时按优先级实测 GPU 编码器（NVENC > QSV > AMF，0.3s 测试编码，
+// 编译支持但驱动不可用/无对应 GPU 会失败），全部不可用回退 libx264 软编码
+const HW_ENCODERS: Array<{ name: string; quality: string[] }> = [
+  { name: 'h264_nvenc', quality: ['-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '0'] },
+  { name: 'h264_qsv', quality: ['-global_quality', '23', '-look_ahead', '0'] },
+  { name: 'h264_amf', quality: ['-quality', 'balanced'] },
+]
+
+function probeEncoder(ffmpeg: string, name: string, quality: string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=black:s=256x256:d=0.3',
+      '-c:v', name, ...quality, '-f', 'null', '-'], { timeout: 15000 },
+      (err) => resolve(!err))
+  })
+}
+
+/** 组装视频编码参数：渲染线程数（auto=不限制）+ 硬件加速（GPU 编码器自动探测） */
+async function resolveVideoCodec(ffmpeg: string): Promise<{ name: string; args: string[] }> {
+  const threadsSetting = store.get('renderThreads')
+  const threadArgs = (typeof threadsSetting === 'number' && threadsSetting > 0)
+    ? ['-threads', String(threadsSetting)]
+    : []
+  if (store.get('hardwareAccel') !== false) {
+    for (const enc of HW_ENCODERS) {
+      if (await probeEncoder(ffmpeg, enc.name, enc.quality)) {
+        debugLogMain(`export:video: 使用 GPU 编码器 ${enc.name}（硬件加速开启）`)
+        return { name: enc.name, args: ['-c:v', enc.name, ...enc.quality, ...threadArgs] }
+      }
+    }
+    debugLogMain('export:video: 无可用 GPU 编码器，回退 libx264 软编码')
+  }
+  return { name: 'libx264', args: ['-c:v', 'libx264', '-crf', '20', '-preset', 'medium', ...threadArgs] }
 }
 
 /** 用 ffprobe 获取音频时长（秒） */
@@ -627,6 +687,9 @@ const RESOLUTION_MAP: Record<string, string> = {
   '1080p': '1920:1080',
   '2k': '2560:1440',
   '4k': '3840:2160',
+  // 竖版 9:16（抖音/视频号）
+  'vertical-720p': '720:1280',
+  'vertical-1080p': '1080:1920',
 }
 
 // ---------------------------------------------------------------- 动画保真导出（PowerPoint COM）
@@ -913,6 +976,35 @@ ipcMain.handle('voice:open-folder', () => {
   shell.openPath(voicesDir)
 })
 
+// ============ 声音克隆审计日志（合规要求，本地保存） ============
+// 每次「确认并克隆」追加一条 JSON 行：操作人、时间、动作、音色、参考音频、声音来源。
+// 文件位于 userData/clone-audit.log，仅本地留存，不外传。
+ipcMain.handle('voice:log-clone', async (_e, info: unknown) => {
+  try {
+    const { action, voiceName, refAudioPath, refAudioName, source } = info as {
+      action?: string; voiceName?: string; refAudioPath?: string; refAudioName?: string; source?: string
+    }
+    const entry = {
+      time: new Date().toISOString(),
+      user: os.userInfo().username,
+      action: action || 'unknown',
+      voiceName: voiceName || '',
+      refAudioPath: refAudioPath || '',
+      refAudioName: refAudioName || '',
+      source: source === 'other' ? 'other' : 'self',
+      appVersion: app.getVersion()
+    }
+    const logDir = path.join(app.getPath('userData'), 'logs')
+    await fs.promises.mkdir(logDir, { recursive: true })
+    await fs.promises.appendFile(path.join(logDir, 'clone-audit.log'), JSON.stringify(entry) + '\n', 'utf8')
+    debugLogMain(`voice:log-clone: ${JSON.stringify(entry)}`)
+    return true
+  } catch (e) {
+    debugLogMain(`voice:log-clone 失败: ${(e as Error).message}`)
+    return false
+  }
+})
+
 ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
   const win = BrowserWindow.fromWebContents(e.sender)
   if (!win) throw new Error('No window')
@@ -931,6 +1023,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
         script: string
         voiceConfig?: { voiceId: string; speed: number; pitch: number; volume: number }
         subtitleConfig?: { enabled: boolean; content: string }
+        durationConfig?: { mode?: 'auto' | 'manual'; manualSeconds?: number; leadIn?: number; leadOut?: number }
       }[]
     } | null
     if (!project) throw new Error('项目不存在: ' + projectId)
@@ -944,6 +1037,8 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       bgmFilePath?: string
       bgmVolume?: number
       keepAnimation?: boolean
+      markAiAudio?: boolean
+      exportSrt?: boolean
     }
 
     if (!options || !options.outputPath || !options.fileName) {
@@ -962,16 +1057,44 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       debugLogMain(`export:video: 试用模式，导出将带水印（${project.slides.length} 页）`)
     }
 
-    // 试用版水印字体：微软雅黑 → 黑体 → 找不到则跳过水印（不阻断导出）
-    let trialFontFile: string | null = null
-    if (isTrial) {
+    // 试用版水印 / AI 合成标识共用字体：微软雅黑 → 黑体 → 找不到则跳过（不阻断导出）
+    const needOverlayFont = isTrial || !!options.markAiAudio
+    let overlayFontFile: string | null = null
+    if (needOverlayFont) {
       for (const f of ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf']) {
-        if (fs.existsSync(f)) { trialFontFile = f; break }
+        if (fs.existsSync(f)) { overlayFontFile = f; break }
       }
+    }
+
+    // 构造 drawtext 片段：试用版大水印（画面下方居中）+ AI 合成标识小角标（右下角）
+    const overlayDrawtextParts = (outHeight: number): string[] => {
+      if (!overlayFontFile) return []
+      const parts: string[] = []
+      const escapedFont = overlayFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
+      if (isTrial) {
+        const fontSize = Math.round(outHeight / 22)
+        parts.push(`drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
+      }
+      if (options.markAiAudio) {
+        const fontSize = Math.round(outHeight / 40)
+        parts.push(`drawtext=fontfile='${escapedFont}':text='AI 合成语音':fontcolor=white@0.35:fontsize=${fontSize}:x=w-text_w-24:y=h-text_h-24`)
+      }
+      return parts
     }
 
     const outputFile = path.join(options.outputPath, `${options.fileName}.mp4`)
     const resolution = RESOLUTION_MAP[options.resolution] || '1920:1080'
+    const [resW, resH] = resolution.split(':').map((n) => parseInt(n, 10))
+    // 竖版画幅（h > w，如 1080:1920）：页面为 16:9，需转成 9:16 画布
+    const isPortrait = resH > resW
+
+    // 竖版转换滤镜链：模糊放大的背景铺满 9:16 画布 + 原画面等比缩小居中（抖音竖版视频通用样式）。
+    // 输入流为 [0:v]（静态管线为单张图片、动画管线为整段视频），输出流标签 [pbase]。
+    const portraitTransform = (): string =>
+      `[0:v]split=2[pbg][pfg];` +
+      `[pbg]scale=${resW}:${resH}:force_original_aspect_ratio=increase,crop=${resW}:${resH},boxblur=20:3[pbgo];` +
+      `[pfg]scale=${resW}:${resH}:force_original_aspect_ratio=decrease[pfgo];` +
+      `[pbgo][pfgo]overlay=(W-w)/2:(H-h)/2[pbase]`
 
     // 确保输出目录存在（用户可能填了不存在的路径，自动创建避免 ffmpeg 报错）
     await fs.promises.mkdir(options.outputPath, { recursive: true })
@@ -980,6 +1103,9 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     // 确保 ffmpeg 可用
     const { ffmpeg } = await resolveFfPaths()
     if (!ffmpeg) throw new Error('未找到 ffmpeg，无法导出视频')
+
+    // 视频编码参数：渲染线程数 + 硬件加速（GPU 编码器自动探测，回退 libx264）
+    const vCodec = await resolveVideoCodec(ffmpeg)
 
     // 发送进度到渲染进程（step/index/total 供 UI 步骤清单展示：step=当前步骤，index/total=步骤内 x/y）
     const sendProgress = (phase: string, progress: number, message: string,
@@ -995,8 +1121,18 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       })
     })
 
-    // 创建临时目录
-    tmpDir = path.join(app.getPath('temp'), `ppt_export_${Date.now()}`)
+    // 创建临时目录：优先用用户设置的缓存路径（自动创建），不可用回退系统 temp
+    let tmpBase = app.getPath('temp')
+    const cachePathSetting = (store.get('cachePath') as string) || ''
+    if (cachePathSetting) {
+      try {
+        await fs.promises.mkdir(cachePathSetting, { recursive: true })
+        tmpBase = cachePathSetting
+      } catch (e) {
+        debugLogMain(`export:video: 缓存路径不可用（${(e as Error).message}），回退系统 temp`)
+      }
+    }
+    tmpDir = path.join(tmpBase, `ppt_export_${Date.now()}`)
     await fs.promises.mkdir(tmpDir, { recursive: true })
 
     debugLogMain(`export:video: 开始, 共 ${project.slides.length} 页, 分辨率=${resolution}`)
@@ -1004,6 +1140,60 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     const slides = project.slides
     const total = slides.length
     const segments: string[] = []
+    // 动画管线逐页实测屏幕时长（PowerPoint 渲染回传；静态管线保持 null）
+    let animSlideDurations: number[] | null = null
+
+    // 每页实际停留时长 —— 兑现编辑器「时长」面板配置：
+    // auto = 配音时长 + 前后留白；manual = max(手动秒数, 配音+留白)，保证配音不被截断
+    const slideStayDuration = (slide: (typeof slides)[number]): number => {
+      const audio = slide.audioDuration || 3
+      const cfg = slide.durationConfig
+      const leadIn = Math.max(0, Number(cfg?.leadIn) || 0)
+      const leadOut = Math.max(0, Number(cfg?.leadOut) || 0)
+      const base = audio + leadIn + leadOut
+      if (cfg?.mode === 'manual' && Number(cfg.manualSeconds) > 0) {
+        return Math.max(Number(cfg.manualSeconds), base)
+      }
+      return base
+    }
+
+    // 整片 SRT 生成（动画管线烧录、SRT 字幕包导出共用）。
+    // durations 缺项时回退到 slideStayDuration。
+    // narrationAligned=true：字幕时间轴对齐配音（含 leadIn 偏移，供剪映二次剪辑）；
+    // false：覆盖整页停留窗口（与画面烧录行为一致，且仅统计启用了字幕的页）。
+    const buildSrtEntries = (durations: number[], narrationAligned: boolean): string => {
+      const fmtSrt = (sec: number) => {
+        const h = Math.floor(sec / 3600)
+        const mnt = Math.floor((sec % 3600) / 60)
+        const s = Math.floor(sec % 60)
+        const ms = Math.round((sec % 1) * 1000)
+        return `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
+      }
+      const entries: string[] = []
+      let acc = 0
+      slides.forEach((slide, i) => {
+        const dur = durations[i] ?? slideStayDuration(slide)
+        const text = narrationAligned
+          ? (slide.subtitleConfig?.content?.trim() || slide.script?.trim() || '').trim()
+          : (slide.subtitleConfig?.enabled ? (slide.subtitleConfig.content?.trim() || slide.script?.trim() || '') : '').trim()
+        if (text) {
+          let body = text
+          if (body.length > 84) body = body.substring(0, 42) + '\n' + body.substring(42, 84)
+          if (narrationAligned) {
+            const leadIn = Math.max(0, Number(slide.durationConfig?.leadIn) || 0)
+            const start = acc + leadIn
+            const end = Math.min(acc + dur, start + (slide.audioDuration || 3))
+            if (end > start) {
+              entries.push(`${entries.length + 1}\n${fmtSrt(start)} --> ${fmtSrt(end)}\n${body}\n`)
+            }
+          } else {
+            entries.push(`${entries.length + 1}\n${fmtSrt(acc)} --> ${fmtSrt(acc + dur)}\n${body}\n`)
+          }
+        }
+        acc += dur
+      })
+      return entries.join('\n')
+    }
 
     // === 阶段 1: 语音准备 ===
     // 情况 B：用户未先生成语音 → 先调 TTS 合成，再进入视频合成阶段
@@ -1074,7 +1264,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
 
       // 2. manifest：路径含中文也安全（JSON 文件内容，不走命令行参数）
       const { ffprobe } = await resolveFfPaths()
-      const resMap: Record<string, number> = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
+      const resMap: Record<string, number> = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160, 'vertical-720p': 720, 'vertical-1080p': 1080 }
       const manifestPath = path.join(tmpDir, 'anim_manifest.json')
       await fs.promises.writeFile(manifestPath, JSON.stringify({
         pptx: sourceFile,
@@ -1088,7 +1278,7 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       }), 'utf8')
 
       // 3. spawn python 脚本（PowerPoint COM 渲染），进度经 stdout JSON 行回传
-      let animSlideDurations: number[] | null = null
+      // animSlideDurations 已提升到 handler 作用域（后处理/SRT 导出共用）
       const animError = await new Promise<string | null>((resolve, reject) => {
         const child = spawn(animCmd.python, [animCmd.script, manifestPath], {
           cwd: animCmd.cwd, windowsHide: true,
@@ -1133,48 +1323,37 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       // 4. 后处理：全片字幕烧录（按每页时长累积偏移）+ 试用版水印，一次重编码
       const vfParts: string[] = []
       if (options.burnSubtitle) {
-        const fmtSrt = (sec: number) => {
-          const h = Math.floor(sec / 3600)
-          const mnt = Math.floor((sec % 3600) / 60)
-          const s = Math.floor(sec % 60)
-          const ms = Math.round((sec % 1) * 1000)
-          return `${String(h).padStart(2, '0')}:${String(mnt).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
-        }
-        const entries: string[] = []
-        let acc = 0
-        slides.forEach((slide, i) => {
-          // 动画管线：用脚本回传的逐页实测屏幕时长做偏移（动画超时页配音后补了静音）
-          const dur = (animSlideDurations && animSlideDurations[i] != null)
-            ? animSlideDurations[i]
-            : (slide.audioDuration || 3)
-          const text = (slide.subtitleConfig?.enabled
-            ? (slide.subtitleConfig.content?.trim() || slide.script?.trim() || '')
-            : '').trim()
-          if (text) {
-            let body = text
-            if (body.length > 84) body = body.substring(0, 42) + '\n' + body.substring(42, 84)
-            entries.push(`${entries.length + 1}\n${fmtSrt(acc)} --> ${fmtSrt(acc + dur)}\n${body}\n`)
-          }
-          acc += dur
-        })
-        if (entries.length > 0) {
+        // 动画管线用脚本回传的逐页实测屏幕时长做偏移（动画超时页配音后补了静音）
+        const srtBody = buildSrtEntries(animSlideDurations || [], false)
+        if (srtBody.trim()) {
           const srtPath = path.join(tmpDir, 'anim_full.srt')
-          await fs.promises.writeFile(srtPath, entries.join('\n'), 'utf8')
+          await fs.promises.writeFile(srtPath, srtBody, 'utf8')
           vfParts.push(`subtitles='${srtPath.replace(/\\/g, '/').replace(/:/g, '\\:')}'`)
         }
       }
-      if (trialFontFile) {
-        const outHeight = resMap[options.resolution] || 1080
-        const fontSize = Math.round(outHeight / 22)
-        const escapedFont = trialFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
-        vfParts.push(`drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`)
+      // 试用版水印 / AI 合成标识（字体就绪时才加；字号按画布短边算，竖版不放大）
+      {
+        const shortEdge = isPortrait ? resW : (resMap[options.resolution] || 1080)
+        vfParts.push(...overlayDrawtextParts(shortEdge))
       }
-      if (vfParts.length > 0) {
-        sendProgress('mix', 0.92, '正在烧录字幕/水印', 'subtitle')
+      // 竖版：字幕/水印之外还需 16:9 → 9:16 画面转换（无字幕无水印也必须重编码）
+      if (vfParts.length > 0 || isPortrait) {
+        sendProgress('mix', 0.92, isPortrait ? '正在竖版转换/烧录字幕' : '正在烧录字幕/水印', 'subtitle')
         const postFile = path.join(tmpDir, 'anim_post.mp4')
-        await runFf(['-y', '-i', outputFile, '-vf', vfParts.join(','),
-          '-c:v', 'libx264', '-crf', '20', '-preset', 'medium',
-          '-c:a', 'copy', '-pix_fmt', 'yuv420p', postFile])
+        if (isPortrait) {
+          // filter_complex：竖版转换链 + 附加链（字幕/水印）串到 [pbase] 之后
+          const chain = vfParts.length > 0 ? `;[pbase]${vfParts.join(',')}[pv]` : ''
+          const outLabel = vfParts.length > 0 ? '[pv]' : '[pbase]'
+          await runFf(['-y', '-i', outputFile,
+            '-filter_complex', portraitTransform() + chain,
+            '-map', outLabel, '-map', '0:a',
+            ...vCodec.args,
+            '-c:a', 'copy', '-pix_fmt', 'yuv420p', postFile])
+        } else {
+          await runFf(['-y', '-i', outputFile, '-vf', vfParts.join(','),
+            ...vCodec.args,
+            '-c:a', 'copy', '-pix_fmt', 'yuv420p', postFile])
+        }
         await fs.promises.copyFile(postFile, outputFile)
       }
       debugLogMain(`export:video: 动画管线完成: ${outputFile}`)
@@ -1211,27 +1390,29 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
         }
       }
       if (!audioReady) {
-        const dur = String(slide.audioDuration || 3)
+        // 无配音页：静音长度 = 整页停留时长（含手动秒数/前后留白）
+        const dur = String(slideStayDuration(slide))
         await runFf(['-y', '-f', 'lavfi', '-i', `anullsrc=r=22050:cl=mono`, '-t', dur, '-q:a', '9', audioPath])
       }
 
       // 3. ffmpeg：图片 + 音频 → mp4 片段（可选烧录字幕）
       const segPath = path.join(tmpDir, `segment_${i}.mp4`)
-      let vfFilter = `scale=${resolution}`
-      // 试用版水印：画面下方居中半透明文字
-      if (trialFontFile) {
-        const outHeight = parseInt(resolution.split(':')[1] || '1080', 10)
-        const fontSize = Math.round(outHeight / 22)
-        const escapedFont = trialFontFile.replace(/\\/g, '/').replace(/:/g, '\\:')
-        vfFilter += `,drawtext=fontfile='${escapedFont}':text='SlideTalk 试用版':fontcolor=white@0.4:fontsize=${fontSize}:x=(w-text_w)/2:y=h*0.92`
-      }
+      // 每页停留时长（兑现编辑器「时长」面板：手动秒数/前后留白），片段总长固定为该值
+      const stay = slideStayDuration(slide)
+      const leadInMs = Math.round(Math.max(0, Number(slide.durationConfig?.leadIn) || 0) * 1000)
+      // 音频链：leadIn 前置静音（adelay）+ 尾部无限补齐（apad），最后由 -t 截到整页时长
+      const afChain = (leadInMs > 0 ? `adelay=${leadInMs}:all=1,` : '') + 'apad'
+      // 后处理滤镜（水印/字幕）统一收集，横版走 -vf，竖版串到 filter_complex
+      const postFilters: string[] = []
+      // 试用版水印（下方居中）+ AI 合成标识（右下角）：字号按画布短边算
+      postFilters.push(...overlayDrawtextParts(Math.min(resW, resH)))
       // 字幕烧录：如果开启字幕且该页启用了字幕，生成 .srt 并加 subtitles filter
       // content 为空时自动回退到讲解文案 script（UI 提示"默认同步讲解文案"）
       if (options.burnSubtitle && slide.subtitleConfig?.enabled) {
         const subtitleText = (slide.subtitleConfig.content?.trim() || slide.script?.trim() || '').trim()
         if (subtitleText) {
           const srtPath = path.join(tmpDir, `sub_${i}.srt`)
-          const dur = slide.audioDuration || 3
+          const dur = stay
           const secs = Math.floor(dur)
           const ms = Math.floor((dur % 1) * 1000)
           // SRT 内容需处理换行，每行不超过 42 字符（字幕可读性）
@@ -1242,17 +1423,35 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
           await fs.promises.writeFile(srtPath, srtContent, 'utf8')
           // Windows 路径需要转义：反斜杠→正斜杠，冒号→\:
           const srtEscaped = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:')
-          vfFilter += `,subtitles='${srtEscaped}'`
+          postFilters.push(`subtitles='${srtEscaped}'`)
           debugLogMain(`export:video: 第 ${i + 1} 页烧录字幕: ${subtitleText.substring(0, 30)}...`)
         }
       }
-      await runFf([
-        '-y', '-loop', '1', '-i', imgPath, '-i', audioPath,
-        '-vf', vfFilter,
-        '-c:v', 'libx264', '-tune', 'stillimage',
-        '-c:a', 'aac', '-b:a', '192k', '-pix_fmt', 'yuv420p', '-shortest',
-        segPath,
-      ])
+      if (isPortrait) {
+        // 竖版 9:16：模糊背景 + 原画面居中，字幕/水印串到 [pbase] 之后；
+        // 音频链并入 filter_complex（-af 不能与 filter_complex 同用）
+        const chain = postFilters.length > 0 ? `;[pbase]${postFilters.join(',')}[pv]` : ''
+        const outLabel = postFilters.length > 0 ? '[pv]' : '[pbase]'
+        await runFf([
+          '-y', '-loop', '1', '-i', imgPath, '-i', audioPath,
+          '-filter_complex', portraitTransform() + chain + `;[1:a]${afChain}[aout]`,
+          '-map', outLabel, '-map', '[aout]',
+          ...vCodec.args,
+          ...(vCodec.name === 'libx264' ? ['-tune', 'stillimage'] : []),
+          '-c:a', 'aac', '-b:a', '192k', '-pix_fmt', 'yuv420p', '-t', String(stay),
+          segPath,
+        ])
+      } else {
+        await runFf([
+          '-y', '-loop', '1', '-i', imgPath, '-i', audioPath,
+          '-vf', `scale=${resolution}` + (postFilters.length > 0 ? ',' + postFilters.join(',') : ''),
+          '-af', afChain,
+          ...vCodec.args,
+          ...(vCodec.name === 'libx264' ? ['-tune', 'stillimage'] : []),
+          '-c:a', 'aac', '-b:a', '192k', '-pix_fmt', 'yuv420p', '-t', String(stay),
+          segPath,
+        ])
+      }
       segments.push(segPath)
     }
 
@@ -1285,6 +1484,26 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
       // 用混音后的文件替换原输出
       await fs.promises.copyFile(mixedFile, outputFile)
       debugLogMain(`export:video: BGM 混音完成, bgmFilePath=${options.bgmFilePath}, bgmVol=${bgmVol}`)
+    }
+
+    // === SRT 字幕包导出（可选）：按整片时间轴生成与视频同名的 .srt，供剪映等二次剪辑 ===
+    // 字幕时间轴对齐配音（含 leadIn 偏移）；动画管线优先用逐页实测时长
+    if (options.exportSrt) {
+      try {
+        const durations = (animSlideDurations && animSlideDurations.length === total)
+          ? animSlideDurations
+          : slides.map((s) => slideStayDuration(s))
+        const srtBody = buildSrtEntries(durations, true).trim()
+        if (srtBody) {
+          const srtFile = path.join(options.outputPath, `${options.fileName}.srt`)
+          await fs.promises.writeFile(srtFile, srtBody + '\n', 'utf8')
+          debugLogMain(`export:video: SRT 字幕包已导出: ${srtFile}`)
+        } else {
+          debugLogMain('export:video: 无可导出的字幕内容（所有页文案为空），跳过 SRT 字幕包')
+        }
+      } catch (e) {
+        debugLogMain(`export:video: SRT 字幕包导出失败（不影响视频）: ${(e as Error).message}`)
+      }
     }
 
     sendProgress('output', 1.0, '导出完成', 'output')
@@ -1343,6 +1562,11 @@ ipcMain.handle('export:video', async (e, projectId: string, opts: unknown) => {
     debugLogMain(`export:video: 失败, 错误=${(err as Error).message}`)
     return { success: false, error: (err as Error).message }
   } finally {
+    // 保留临时文件（调试用）：不删除，记录路径供排查
+    if (store.get('keepTempFiles')) {
+      debugLogMain(`export:video: 已保留临时目录: ${tmpDir}`)
+      return
+    }
     // 清理临时目录
     try {
       await fs.promises.rm(tmpDir, { recursive: true, force: true })

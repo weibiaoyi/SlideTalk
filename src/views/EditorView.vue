@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { Loader2 } from 'lucide-vue-next'
 import EditorToolbar from '@/components/editor/EditorToolbar.vue'
@@ -11,6 +11,7 @@ import ExportModal from '@/components/export/ExportModal.vue'
 import ExportProgress from '@/components/export/ExportProgress.vue'
 import { useEditorStore } from '@/stores/editor'
 import { useProjectStore } from '@/stores/project'
+import { useSettingsStore } from '@/stores/settings'
 import { useToast } from '@/composables/useToast'
 import type { ExportOptions } from '@/types'
 
@@ -18,6 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const editorStore = useEditorStore()
 const projectStore = useProjectStore()
+const settings = useSettingsStore()
 const toast = useToast()
 
 const loading = ref(true)
@@ -78,6 +80,24 @@ function onExportClose() {
 }
 
 onMounted(loadProject)
+
+// ============ 自动保存（按设置开关/间隔定时保存草稿） ============
+let autoSaveTimer: ReturnType<typeof setInterval> | null = null
+function resetAutoSaveTimer() {
+  if (autoSaveTimer) { clearInterval(autoSaveTimer); autoSaveTimer = null }
+  const interval = Number(settings.autoSaveInterval)
+  if (!settings.autoSave || !(interval > 0)) return
+  autoSaveTimer = setInterval(() => {
+    // 仅在确实有未保存修改时触发（保存进行中/已保存状态不重复保存）
+    if (editorStore.project && editorStore.saveStatus === 'unsaved') {
+      editorStore.save()
+    }
+  }, interval * 1000)
+}
+watch(() => [settings.autoSave, settings.autoSaveInterval], resetAutoSaveTimer, { immediate: true })
+onUnmounted(() => {
+  if (autoSaveTimer) clearInterval(autoSaveTimer)
+})
 
 onBeforeRouteLeave((_to, _from, next) => {
   if (editorStore.saveStatus === 'unsaved') {

@@ -2,12 +2,21 @@
 
 > 将 PPT 自动转换为有声视频讲解的桌面客户端
 
+**开源地址**: [https://github.com/weibiaoyi/SlideTalk](https://github.com/weibiaoyi/SlideTalk)
+
+**作者**: 魏彪毅（GitHub: [weibiaoyi](https://github.com/weibiaoyi)）
+
+**邮箱**: [18210493942@163.com](mailto:18210493942@163.com)
+
 ![img.png](resources/img.png)
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-green.svg)](package.json)
 [![Electron](https://img.shields.io/badge/Electron-33-blue.svg)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
+[![Stars](https://img.shields.io/github/stars/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/stargazers)
+[![Forks](https://img.shields.io/github/forks/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/fork)
+[![Issues](https://img.shields.io/github/issues/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/issues)
 
 🌐 **语言切换**: [English](README.en.md)
 
@@ -346,13 +355,30 @@ A: 组件内样式必须使用 CSS 变量（`var(--bg-1)` 等），不能硬编�
 3. 提交代码（遵循 Conventional Commits）
 4. 创建 Pull Request
 
-## 讨论群
+## 💬 联系作者 / 问题反馈
+
+| 渠道 | 信息 |
+|------|------|
+| **邮箱** | [18210493942@163.com](mailto:18210493942@163.com) |
+| **微信** | `m743106215`（添加时请备注「SlideTalk」） |
+| **GitHub 主页** | [https://github.com/weibiaoyi](https://github.com/weibiaoyi) |
+| **问题反馈** | 发送邮件或加微信均可，也欢迎提交 [Issue](https://github.com/weibiaoyi/SlideTalk/issues) |
+
+**交流群**: 扫码入群
 
 ![my.jpg](resources/my.jpg)
 
+如需商业授权（去除署名、集成到商业产品等），添加作者微信 `m743106215` 授权即可。
+
 ## 📄 许可证
 
-MIT License - 详见 [LICENSE](LICENSE)
+本项目基于 [MIT License](LICENSE) 开源。
+
+**说明**：
+- 您可以免费使用、复制、修改、分发本项目，包括商业用途
+- 分发时必须保留原版权声明（Copyright (c) 2026 魏彪毅）和 MIT 许可证全文
+- 本软件按"现状"提供，不作任何明示或暗示的担保，作者不对使用本软件产生的任何损失承担责任
+- 如需商业授权豁免（如去除署名要求），请联系作者微信 `m743106215`
 
 ## 🙏 致谢
 

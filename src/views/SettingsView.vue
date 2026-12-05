@@ -2,13 +2,14 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import {
   Monitor, Folder, Cpu, Info, Settings as SettingsIcon,
-  Moon, Sun, Laptop, FolderOpen, ExternalLink, RotateCcw, Key, Network, RefreshCw
+  Moon, Sun, Laptop, FolderOpen, ExternalLink, RotateCcw, Key, Network, RefreshCw, Copy, Check
 } from 'lucide-vue-next'
 import BaseButton from '@/components/common/BaseButton.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseSlider from '@/components/common/BaseSlider.vue'
 import BaseSwitch from '@/components/common/BaseSwitch.vue'
+import CloneConsentModal from '@/components/voice/CloneConsentModal.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useVoiceStore, MS_VOICES } from '@/stores/voice'
 import { useToast } from '@/composables/useToast'
@@ -137,17 +138,39 @@ async function onTestTts() {
   }
 }
 
+// 参考音频（声音克隆）授权确认：选完文件先弹授权确认，同意才写入设置
+const showCloneConsent = ref(false)
+const pendingRefAudio = ref('')
+
 async function onPickRefAudio() {
   try {
     const file = await systemService.pickFile([
       { name: '音频文件', extensions: ['wav', 'mp3', 'm4a', 'flac'] }
     ])
     if (!file) return
-    await settings.updateSetting('ttsRefAudioPath', file)
-    toast.success('参考音频已选择')
+    pendingRefAudio.value = file
+    showCloneConsent.value = true
   } catch {
     toast.error('选择文件失败')
   }
+}
+
+async function onCloneConsentConfirm(source: 'self' | 'other') {
+  const file = pendingRefAudio.value
+  pendingRefAudio.value = ''
+  if (!file) return
+  await settings.updateSetting('ttsRefAudioPath', file as AppSettings['ttsRefAudioPath'])
+  toast.success('参考音频已选择')
+  // 克隆操作审计日志（谁、什么时候、克隆哪个音频，本地保存）
+  try {
+    window.api.voice.logClone({
+      action: 'settings-ref',
+      voiceName: '设置页参考音频',
+      refAudioPath: file,
+      refAudioName: file.split(/[\\/]/).pop() || '',
+      source
+    })
+  } catch { /* 日志失败不阻断 */ }
 }
 
 function onTestPort() {
@@ -183,8 +206,53 @@ async function onResetDefaults() {
 }
 
 function onOpenGithub() {
-  systemService.openExternal('https://github.com/ppt-video-assistant')
+  systemService.openExternal('https://github.com/weibiaoyi/SlideTalk')
 }
+
+// ============ 关于页信息复制 ============
+const aboutItems = [
+  { label: '作者', value: '魏彪毅' },
+  { label: '邮箱', value: '18210493942@163.com' },
+  { label: '微信', value: 'm743106215' },
+  { label: '技术栈', value: 'Vue 3 · Electron · Vite · TypeScript · Pinia' },
+  { label: '许可', value: 'MIT' }
+]
+
+const copiedKey = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text)
+  }
+  return new Promise((resolve, reject) => {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    ok ? resolve() : reject(new Error('copy failed'))
+  })
+}
+
+async function onCopyItem(label: string, value: string) {
+  try {
+    await copyText(value)
+    copiedKey.value = label
+    toast.success(`已复制${label}`)
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copiedKey.value = '' }, 1500)
+  } catch {
+    toast.error('复制失败，请手动选择复制')
+  }
+}
+
+onUnmounted(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
 
 // ============ 后端服务状态 ============
 const backendStatus = ref<{ running: boolean; url: string; error: string }>({ running: false, url: '', error: '' })
@@ -521,17 +589,13 @@ onUnmounted(() => {
         </div>
 
         <div class="about-list">
-          <div class="about-item">
-            <span class="about-label">作者</span>
-            <span class="about-value">PPT Video Assistant</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">技术栈</span>
-            <span class="about-value">Vue 3 · Electron · Vite · TypeScript · Pinia</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">许可</span>
-            <span class="about-value">MIT</span>
+          <div v-for="item in aboutItems" :key="item.label" class="about-item">
+            <span class="about-label">{{ item.label }}</span>
+            <span class="about-value">{{ item.value }}</span>
+            <button class="copy-btn" :title="copiedKey === item.label ? '已复制' : '复制'" @click="onCopyItem(item.label, item.value)">
+              <Check v-if="copiedKey === item.label" :size="12" />
+              <Copy v-else :size="12" />
+            </button>
           </div>
         </div>
 
@@ -738,6 +802,9 @@ onUnmounted(() => {
         </div>
       </section>
     </main>
+
+    <!-- 声音克隆授权确认（选参考音频时强制弹出） -->
+    <CloneConsentModal v-model="showCloneConsent" @confirm="onCloneConsentConfirm" />
   </div>
 </template>
 
@@ -920,6 +987,8 @@ onUnmounted(() => {
 }
 .about-item {
   display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
@@ -931,6 +1000,25 @@ onUnmounted(() => {
 }
 .about-value {
   color: var(--text-1);
+  user-select: text;
+}
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.copy-btn:hover {
+  color: var(--text-1);
+  background: var(--bg-4);
 }
 .danger-zone {
   margin-top: 36px;

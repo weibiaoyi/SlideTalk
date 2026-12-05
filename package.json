@@ -2,7 +2,8 @@
   "name": "ppt-video-assistant",
   "version": "1.0.0",
   "description": "PPT 转视频讲解客户端",
-  "author": "PPT Video Assistant",
+  "author": "魏彪毅 <18210493942@163.com>",
+  "license": "MIT",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -164,11 +165,57 @@ async def api_parse_ppt(req: ParsePptRequest):
 
 
 # ----------------------------------------------------------------------
-# 2. 单页 TTS
+# 2. 单页 TTS（句子级缓存）
 # ----------------------------------------------------------------------
+# 同一「句子 + 引擎 + 音色」重复合成时直接命中本地缓存，不再请求微软在线/
+# Azure/OmniVoice —— 反复改单页脚本、多次导出同一项目时显著提速并规避在线引擎限流。
+# 缓存位于 temp/ppt_video_backend/tts_cache（音频 .wav + 元数据 .json 同名成对）。
+TTS_CACHE_DIR = os.path.join(core.WORK_DIR, "tts_cache")
+os.makedirs(TTS_CACHE_DIR, exist_ok=True)
+
+
+def _tts_cache_key(req: TtsRequest) -> str:
+    """缓存键 = 引擎 + 音色参数 + 文本 的 SHA-256（密钥不参与，避免落到磁盘日志）"""
+    payload = {
+        "engine": req.engine,
+        "text": req.text,
+        "ms_voice": req.ms_voice,
+        "ref_audio_path": req.ref_audio_path,
+        "ref_text": req.ref_text,
+        "language": req.language,
+        "instructions": req.instructions,
+        "azure_region": req.azure_region,
+        # OmniVoice 换了服务实例音色可能不同，端点参与 key 防串缓存
+        "tts_endpoint": req.tts_endpoint if req.engine == "omnivoice" else "",
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _load_cached_tts(key: str) -> Optional[dict]:
+    """命中返回 {audio_path, duration, text}，未命中返回 None"""
+    meta_path = os.path.join(TTS_CACHE_DIR, f"{key}.json")
+    try:
+        if not os.path.exists(meta_path):
+            return None
+        with open(meta_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("audio_path") and os.path.exists(data["audio_path"]):
+            return data
+    except Exception:
+        pass
+    return None
+
+
 @app.post("/api/tts-single")
 async def api_tts_single(req: TtsRequest):
     try:
+        key = _tts_cache_key(req)
+        cached = _load_cached_tts(key)
+        if cached:
+            print(f"[tts-cache] HIT: engine={req.engine}, text={req.text[:20]}...", flush=True)
+            return cached
+
         task_dir = core.make_task_dir()
         output_path = os.path.join(task_dir, f"tts_{os.getpid()}.wav")
         result = await core.tts_generate(
@@ -184,7 +231,19 @@ async def api_tts_single(req: TtsRequest):
             azure_api_key=req.azure_api_key,
             azure_region=req.azure_region,
         )
-        return result
+        # 写入句子级缓存：音频移入缓存目录 + 元数据 sidecar（写失败不影响返回）
+        try:
+            wav_path = os.path.join(TTS_CACHE_DIR, f"{key}.wav")
+            os.replace(result["audio_path"], wav_path)
+            cached = dict(result)
+            cached["audio_path"] = wav_path
+            with open(os.path.join(TTS_CACHE_DIR, f"{key}.json"), "w", encoding="utf-8") as f:
+                json.dump(cached, f, ensure_ascii=False)
+            print(f"[tts-cache] MISS→STORE: engine={req.engine}, text={req.text[:20]}...", flush=True)
+            return cached
+        except Exception as cache_err:
+            print(f"[tts-cache] 写入失败（忽略）: {cache_err}", flush=True)
+            return result
     except Exception as e:
         import traceback
         err_detail = traceback.format_exc()

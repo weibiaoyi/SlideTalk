@@ -105,7 +105,7 @@ export interface BgmConfig {
 // ============ 导出 ============
 export interface ExportOptions {
   format: 'mp4' | 'mov' | 'avi'
-  resolution: '720p' | '1080p' | '2k' | '4k' | 'custom'
+  resolution: '720p' | '1080p' | '2k' | '4k' | 'custom' | 'vertical-720p' | 'vertical-1080p'
   customWidth?: number
   customHeight?: number
   fps: 24 | 30 | 60
@@ -122,6 +122,10 @@ export interface ExportOptions {
   bgmVolume?: number
   /** 动画保真导出：用 PowerPoint COM 渲染，保留 PPT 原生动画（仅本机装有 PowerPoint 时生效） */
   keepAnimation?: boolean
+  /** AI 合成标识：导出画面右下角烧录「AI 合成语音」角标（生成式 AI 内容标识要求） */
+  markAiAudio?: boolean
+  /** SRT 字幕包：在输出目录额外生成同名 .srt 字幕文件（用于剪映等二次剪辑） */
+  exportSrt?: boolean
 }
 
 export interface ExportProgress {

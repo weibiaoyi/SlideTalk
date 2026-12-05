@@ -61,7 +61,9 @@ const api = {
     save: (voices: unknown[]) => ipcRenderer.invoke('voice:save', voices),
     importAudio: () => ipcRenderer.invoke('voice:import-audio'),
     deleteAudio: (filePath: string) => ipcRenderer.invoke('voice:delete-audio', filePath),
-    openFolder: () => ipcRenderer.invoke('voice:open-folder')
+    openFolder: () => ipcRenderer.invoke('voice:open-folder'),
+    // 声音克隆审计日志（合规：谁、什么时候、克隆哪个音色）
+    logClone: (info: unknown) => ipcRenderer.invoke('voice:log-clone', info)
   },
   exportVideo: {
     start: (projectId: string, opts: unknown) => ipcRenderer.invoke('export:video', projectId, opts),

@@ -51,7 +51,9 @@ const resolutionOptions = [
   { label: '720p', value: '720p' },
   { label: '1080p（推荐）', value: '1080p' },
   { label: '2K', value: '2k' },
-  { label: '4K', value: '4k' }
+  { label: '4K', value: '4k' },
+  { label: '竖版 720p（抖音/视频号 9:16）', value: 'vertical-720p' },
+  { label: '竖版 1080p（抖音/视频号 9:16）', value: 'vertical-1080p' }
 ]
 const fpsOptions = [
   { label: '24 fps', value: 24 },
@@ -89,6 +91,10 @@ const form = reactive({
   outputPath: settingsStore.defaultExportPath || '',
   fileName: props.projectName + '-export',
   burnSubtitle: true,
+  // SRT 字幕包：输出目录额外生成同名 .srt（剪映二次剪辑用）
+  exportSrt: true,
+  // AI 合成标识：导出画面右下角烧录「AI 合成语音」角标（默认开启，符合生成式 AI 内容标识要求）
+  markAiAudio: true,
   // 动画保真导出（PowerPoint COM 渲染，保留 PPT 原生动画）。默认关闭：渲染显著更慢
   keepAnimation: false,
   coverMode: 'first' as ExportOptions['coverMode'],
@@ -141,6 +147,8 @@ function buildOptions(): ExportOptions {
     outputPath: form.outputPath,
     fileName: form.fileName || props.projectName,
     burnSubtitle: form.burnSubtitle,
+    markAiAudio: form.markAiAudio,
+    exportSrt: form.exportSrt,
     coverMode: form.coverMode,
     audioBitrate: form.audioBitrate,
     audioChannel: form.audioChannel
@@ -266,6 +274,20 @@ watch(() => form.bgmEnabled, (v) => {
           <div class="form-item">
             <label>字幕烧录</label>
             <BaseSwitch v-model="form.burnSubtitle" />
+          </div>
+          <div class="form-item">
+            <label>
+              导出 SRT 字幕包
+              <span class="hint">（输出目录额外生成同名 .srt，可用于剪映二次剪辑）</span>
+            </label>
+            <BaseSwitch v-model="form.exportSrt" />
+          </div>
+          <div class="form-item full">
+            <label>
+              AI 合成标识
+              <span class="hint">（导出画面右下角标注「AI 合成语音」，符合生成式 AI 内容标识要求）</span>
+            </label>
+            <BaseSwitch v-model="form.markAiAudio" />
           </div>
           <div class="form-item">
             <label>封面</label>

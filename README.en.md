@@ -2,12 +2,21 @@
 
 > A desktop client that automatically converts PPT presentations into narrated video explanations
 
+**Repository**: [https://github.com/weibiaoyi/SlideTalk](https://github.com/weibiaoyi/SlideTalk)
+
+**Author**: WeiBiaoYi (魏彪毅) — GitHub: [weibiaoyi](https://github.com/weibiaoyi)
+
+**Email**: [18210493942@163.com](mailto:18210493942@163.com)
+
 ![img.png](resources/img.png)
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.0.0-green.svg)](package.json)
 [![Electron](https://img.shields.io/badge/Electron-33-blue.svg)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-green.svg)](https://vuejs.org/)
+[![Stars](https://img.shields.io/github/stars/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/stargazers)
+[![Forks](https://img.shields.io/github/forks/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/fork)
+[![Issues](https://img.shields.io/github/issues/weibiaoyi/SlideTalk?style=flat-square&logo=github)](https://github.com/weibiaoyi/SlideTalk/issues)
 
 🌐 **Language**: [中文](README.md)
 
@@ -346,13 +355,30 @@ Welcome to contribute! Please follow these guidelines:
 3. Commit code (follow Conventional Commits)
 4. Create Pull Request
 
-## Discussion Group
+## 💬 Contact the Author / Feedback
+
+| Channel | Info |
+|---------|------|
+| **Email** | [18210493942@163.com](mailto:18210493942@163.com) |
+| **WeChat** | `m743106215` (please mention "SlideTalk" when adding) |
+| **GitHub Profile** | [https://github.com/weibiaoyi](https://github.com/weibiaoyi) |
+| **Bug Reports / Feedback** | Send an email or add on WeChat; [Issues](https://github.com/weibiaoyi/SlideTalk/issues) are also welcome |
+
+**Discussion Group**: Scan the QR code to join
 
 ![my.jpg](resources/my.jpg)
 
+For commercial licensing (attribution removal, integration into commercial products, etc.), simply add the author on WeChat `m743106215` for authorization.
+
 ## 📄 License
 
-MIT License - see [LICENSE](LICENSE) for details
+This project is open-sourced under the [MIT License](LICENSE).
+
+**Notes**:
+- You may use, copy, modify, and distribute this project for free, including commercial use
+- The original copyright notice (Copyright (c) 2026 WeiBiaoYi) and the full MIT license text must be retained when distributing
+- This software is provided "as is", without warranty of any kind. The author is not liable for any damages arising from the use of this software
+- For commercial license exemptions (e.g., removing attribution requirements), contact the author via WeChat `m743106215`
 
 ## 🙏 Acknowledgments
 

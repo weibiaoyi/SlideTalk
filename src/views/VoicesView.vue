@@ -6,6 +6,7 @@ import BaseInput from '@/components/common/BaseInput.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import AudioPlayer from '@/components/editor/AudioPlayer.vue'
+import CloneConsentModal from '@/components/voice/CloneConsentModal.vue'
 import { useVoiceStore } from '@/stores/voice'
 import { useToast } from '@/composables/useToast'
 import type { Voice } from '@/types'
@@ -25,6 +26,8 @@ function stopPreview() {
 
 // 编辑/添加模态框
 const showModal = ref(false)
+// 声音克隆授权确认弹窗（保存音色前强制弹出）
+const showConsent = ref(false)
 const editingId = ref<string | null>(null)
 const form = ref({
   name: '',
@@ -214,7 +217,11 @@ async function onSaveVoice() {
     toast.warning('请输入参考文本（该文本对应参考音频的内容）')
     return
   }
+  // 克隆前强制授权确认（合规要求）：同意后才执行保存 + 写审计日志
+  showConsent.value = true
+}
 
+async function onConsentConfirm(source: 'self' | 'other') {
   try {
     if (isEditing.value && editingId.value) {
       await voiceStore.update(editingId.value, {
@@ -228,6 +235,7 @@ async function onSaveVoice() {
         sampleUrl: form.value.refAudioPath  // 自定义音色的 sampleUrl 就是文件路径
       })
       toast.success('音色已更新')
+      logClone('update', source)
     } else {
       const voice: Voice = {
         id: `v-${Date.now()}`,
@@ -244,11 +252,25 @@ async function onSaveVoice() {
       }
       await voiceStore.add(voice)
       toast.success('音色已添加')
+      logClone('add', source)
     }
     closeModal()
   } catch (e) {
     toast.error('保存失败：' + (e instanceof Error ? e.message : '未知错误'))
   }
+}
+
+// 克隆操作审计日志（谁、什么时候、克隆哪个音色，本地保存）
+function logClone(action: 'add' | 'update', source: 'self' | 'other') {
+  try {
+    window.api.voice.logClone({
+      action,
+      voiceName: form.value.name,
+      refAudioPath: form.value.refAudioPath,
+      refAudioName: form.value.refAudioName,
+      source
+    })
+  } catch { /* 日志失败不阻断保存 */ }
 }
 
 async function onDelete(voice: Voice) {
@@ -451,6 +473,8 @@ onMounted(() => {
         </div>
       </div>
     </div>
+    <!-- 声音克隆授权确认（合规强制流程） -->
+    <CloneConsentModal v-model="showConsent" @confirm="onConsentConfirm" />
   </div>
 </template>
 
